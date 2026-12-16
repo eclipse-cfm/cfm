@@ -14,14 +14,20 @@ package natsorchestration
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/eclipse-cfm/cfm/common/natsclient"
 	"github.com/eclipse-cfm/cfm/common/natsfixtures"
+	"github.com/eclipse-cfm/cfm/common/store"
 	"github.com/eclipse-cfm/cfm/common/system"
+	"github.com/eclipse-cfm/cfm/common/types"
+	"github.com/eclipse-cfm/cfm/pmanager/api"
+	aMocks "github.com/eclipse-cfm/cfm/pmanager/api/mocks"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,4 +93,97 @@ func TestIndexWatcherConsumer_SharedAcrossReplicasAndCatchesUp(t *testing.T) {
 		assert.Equal(t, 1, count, "update on %s should be handled by exactly one replica", subject)
 	}
 	assert.Equal(t, before+after, perReplica["pm-0"]+perReplica["pm-1"])
+}
+
+// The consumer limits how often an update is delivered, also when it was created by a version that set no limit
+func TestIndexWatcherConsumer_LimitsDeliveries(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+
+	const bucket = "cfm-bucket"
+	nt, err := natsfixtures.SetupNatsContainer(ctx, bucket)
+	require.NoError(t, err)
+	defer natsfixtures.TeardownNatsContainer(ctx, nt)
+
+	// the consumer as it was created before the limit was introduced
+	stream, err := natsclient.GetExistingStream(ctx, nt.Client, "KV_"+bucket)
+	require.NoError(t, err)
+	unlimited, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+		Durable:       IndexWatcherConsumer,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		DeliverPolicy: jetstream.DeliverAllPolicy,
+		FilterSubject: "$KV." + bucket + ".>",
+	})
+	require.NoError(t, err)
+	require.NotEqual(t, watcherMaxDeliver, unlimited.CachedInfo().Config.MaxDeliver)
+
+	consumer, err := SetupIndexWatcherConsumer(ctx, nt.Client, bucket)
+	require.NoError(t, err)
+
+	info, err := consumer.Info(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, watcherMaxDeliver, info.Config.MaxDeliver)
+}
+
+// An update that the index can never store is dropped: it is delivered once, it does not keep a pending slot of the
+// consumer, and the updates of other orchestrations are indexed.
+func TestIndexWatcher_UpdateThatCannotBeIndexedIsDropped(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+
+	const bucket = "cfm-bucket"
+	nt, err := natsfixtures.SetupNatsContainer(ctx, bucket)
+	require.NoError(t, err)
+	defer natsfixtures.TeardownNatsContainer(ctx, nt)
+
+	index := &rejectingIndex{EntityStore: createTestStore(t), rejectedID: "poison"}
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, &aMocks.MockProvisionManager{}, &aMocks.MockDefinitionManager{})
+
+	for _, id := range []string{"poison", "valid"} {
+		data, err := json.Marshal(createWatcherOrchestration(id, "corr-1", api.OrchestrationStateRunning))
+		require.NoError(t, err)
+		_, err = nt.Client.KVStore.Put(ctx, api.OrchestrationKey("", id), data)
+		require.NoError(t, err)
+	}
+
+	consumer, err := SetupIndexWatcherConsumer(ctx, nt.Client, bucket)
+	require.NoError(t, err)
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	defer stopLoop()
+	loop := &natsclient.FetchLoop{}
+	go func() {
+		_ = loop.Run(loopCtx, consumer, system.NoopMonitor{}, func(_ context.Context, msg jetstream.Msg) {
+			watcher.onMessage(msg.Data(), msg)
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		exists, err := index.Exists(ctx, api.OrchestrationKey("", "valid"))
+		return err == nil && exists
+	}, processTimeout, 50*time.Millisecond, "the valid orchestration should be indexed")
+
+	require.Eventually(t, func() bool {
+		info, err := consumer.Info(ctx)
+		return err == nil && info.NumAckPending == 0 && info.NumPending == 0
+	}, processTimeout, 50*time.Millisecond, "the dropped update should not keep a pending slot")
+
+	// give a redelivery a chance to show up
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, int32(1), index.rejections.Load(), "the update should be delivered exactly once")
+}
+
+// rejectingIndex is an orchestration index that can never store the entry of one orchestration, as a database does for
+// a value that is too long for its column.
+type rejectingIndex struct {
+	store.EntityStore[*api.OrchestrationEntry]
+	rejectedID string
+	rejections atomic.Int32
+}
+
+func (r *rejectingIndex) Create(ctx context.Context, entry *api.OrchestrationEntry) (*api.OrchestrationEntry, error) {
+	if entry.ID == r.rejectedID {
+		r.rejections.Add(1)
+		return nil, fmt.Errorf("failed to create entity: %w", types.ErrInvalidInput)
+	}
+	return r.EntityStore.Create(ctx, entry)
 }

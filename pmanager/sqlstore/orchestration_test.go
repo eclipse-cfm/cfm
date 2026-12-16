@@ -15,6 +15,7 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -394,6 +395,55 @@ func TestNewOrchestrationEntryStore_SearchByStateAndCorrelationIDPredicate(t *te
 	}
 
 	assert.Equal(t, 1, count)
+}
+
+// The index stores the longest key and correlation ID that the Provision Manager accepts, and reports longer ones as
+// invalid input, which tells the index watcher that the entry can never be stored.
+func TestOrchestrationEntryStore_LongestKeyAndCorrelationID(t *testing.T) {
+	setupOrchestrationEntryTable(t, testDB)
+	defer cleanupOrchestrationEntryTestData(t, testDB)
+	estore := newOrchestrationEntryStore()
+	ctx := context.Background()
+
+	newEntry := func(idLength int, correlationIDLength int) *api.OrchestrationEntry {
+		return &api.OrchestrationEntry{
+			ID:                strings.Repeat("a", idLength),
+			Version:           1,
+			CorrelationID:     strings.Repeat("ö", correlationIDLength),
+			DefinitionID:      "def-1",
+			State:             api.OrchestrationStateRunning,
+			StateTimestamp:    time.Now(),
+			CreatedTimestamp:  time.Now(),
+			OrchestrationType: "provision",
+		}
+	}
+	create := func(entry *api.OrchestrationEntry) error {
+		tx, err := testDB.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		if _, err := estore.Create(context.WithValue(ctx, sqlstore.SQLTransactionKey, tx), entry); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
+	// the longest ID of a compensation in the default namespace, see api.ValidateOrchestrationID
+	longestID := api.MaxOrchestrationKeyLength - len(api.OrchestrationKey("", ""))
+	require.NoError(t, api.ValidateOrchestrationID("", strings.Repeat("a", longestID), true))
+	require.NoError(t, model.ValidateCorrelationID(strings.Repeat("ö", model.MaxCorrelationIDLength)))
+
+	longest := newEntry(longestID, model.MaxCorrelationIDLength)
+	require.Len(t, longest.GetID(), api.MaxOrchestrationKeyLength)
+	require.NoError(t, create(longest))
+
+	for name, entry := range map[string]*api.OrchestrationEntry{
+		"key too long":            newEntry(longestID+1, 10),
+		"correlation ID too long": newEntry(10, model.MaxCorrelationIDLength+1),
+	} {
+		err := create(entry)
+		require.Error(t, err, name)
+		assert.ErrorIs(t, err, types.ErrInvalidInput, name)
+	}
 }
 
 func setupOrchestrationEntryTable(t *testing.T, db *sql.DB) {

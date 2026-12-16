@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"strings"
 	"testing"
 
 	"github.com/eclipse-cfm/cfm/common/model"
@@ -410,6 +411,84 @@ func TestProvisionManager_Start_RejectsInvalidReplyTo(t *testing.T) {
 			assert.True(t, clientErr.IsClientError())
 		})
 	}
+}
+
+// An ID or a correlation ID that the orchestration index cannot store is rejected before anything is stored
+func TestProvisionManager_Start_RejectsIDsThatCannotBeIndexed(t *testing.T) {
+	// the key "default.<id>-compensation" of the compensation must fit into the index
+	const maxIDLength = api.MaxOrchestrationKeyLength - len("default.") - len("-compensation")
+
+	tests := []struct {
+		name          string
+		id            string
+		correlationID string
+		namespace     string
+		wantErr       string
+	}{
+		{name: "ID too long", id: strings.Repeat("a", maxIDLength+1), correlationID: "corr", wantErr: "invalid id: must be at most 234 characters"},
+		{name: "ID too long for its namespace", id: strings.Repeat("a", maxIDLength), correlationID: "corr", namespace: "a-longer-namespace", wantErr: "invalid id: must be at most 223 characters"},
+		{name: "ID with a dot", id: "deploy.1", correlationID: "corr", wantErr: "invalid id"},
+		{name: "ID with a wildcard", id: "deploy-*", correlationID: "corr", wantErr: "invalid id"},
+		{name: "correlation ID too long", id: "deployment", correlationID: strings.Repeat("c", model.MaxCorrelationIDLength+1), wantErr: "invalid correlationId"},
+		{name: "correlation ID with a NUL character", id: "deployment", correlationID: "corr\x00", wantErr: "invalid correlationId"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// the orchestrator mock fails the test if the orchestration is looked up or executed
+			pm := &provisionManager{
+				orchestrator: mocks.NewMockOrchestrator(t),
+				store:        memorystore.NewDefinitionStore(),
+				monitor:      &system.NoopMonitor{},
+				trxContext:   store.NoOpTransactionContext{},
+			}
+
+			_, err := pm.Start(context.Background(), &model.OrchestrationManifest{
+				ID:                tt.id,
+				CorrelationID:     tt.correlationID,
+				OrchestrationType: "test-type",
+				Namespace:         tt.namespace,
+			})
+
+			var clientErr types.ClientError
+			require.ErrorAs(t, err, &clientErr)
+			assert.True(t, clientErr.IsClientError())
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+// The longest ID is accepted, and so is the compensation that the Provision Manager starts for it
+func TestProvisionManager_Start_AcceptsLongestIDAndItsCompensation(t *testing.T) {
+	const maxIDLength = api.MaxOrchestrationKeyLength - len("default.") - len("-compensation")
+	id := strings.Repeat("a", maxIDLength)
+	compensationID := api.CompensationID(id)
+
+	definitionStore := memorystore.NewDefinitionStore()
+	ctx := context.Background()
+	_, _ = definitionStore.StoreOrchestrationDefinition(ctx, createTestOrchestrationDefinition("test-type"))
+
+	mockOrch := mocks.NewMockOrchestrator(t)
+	mockOrch.EXPECT().GetOrchestration(mock.Anything, model.DefaultNamespace, id).Return(nil, nil)
+	mockOrch.EXPECT().GetOrchestration(mock.Anything, model.DefaultNamespace, compensationID).Return(nil, nil)
+	mockOrch.EXPECT().Execute(mock.Anything, mock.AnythingOfType("*api.Orchestration")).Return(nil).Twice()
+
+	pm := &provisionManager{
+		orchestrator: mockOrch,
+		store:        definitionStore,
+		monitor:      &system.NoopMonitor{},
+		trxContext:   store.NoOpTransactionContext{},
+	}
+
+	_, err := pm.Start(ctx, &model.OrchestrationManifest{ID: id, CorrelationID: "corr", OrchestrationType: "test-type"})
+	require.NoError(t, err)
+
+	// a caller cannot use an ID of that length, since CompensatedManifestID is never read from a serialized manifest
+	_, err = pm.Start(ctx, &model.OrchestrationManifest{ID: compensationID, CorrelationID: "corr", OrchestrationType: "test-type"})
+	require.Error(t, err)
+
+	_, err = pm.Start(ctx, &model.OrchestrationManifest{ID: compensationID, CorrelationID: "corr", OrchestrationType: "test-type", CompensatedManifestID: id})
+	require.NoError(t, err)
 }
 
 // TestCountOrchestrations_WithEmptyResult tests counting with no matching orchestrations

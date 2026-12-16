@@ -25,19 +25,35 @@ import (
 	"github.com/eclipse-cfm/cfm/common/system"
 	"github.com/eclipse-cfm/cfm/common/types"
 	"github.com/eclipse-cfm/cfm/pmanager/api"
+	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// watcherRedeliveryDelay is how long a rejected orchestration update waits before it is redelivered. It keeps an update
-// that keeps failing, for example while the database is unavailable, from being retried in a hot loop.
+// watcherRedeliveryDelay is how long a rejected orchestration update waits before it is redelivered for the first time.
+// The delay doubles with every further delivery up to watcherMaxRedeliveryDelay. It keeps an update that keeps failing,
+// for example while the database is unavailable, from being retried in a hot loop.
 const watcherRedeliveryDelay = 5 * time.Second
+
+// watcherMaxRedeliveryDelay is the longest time a rejected orchestration update waits before it is redelivered.
+const watcherMaxRedeliveryDelay = 5 * time.Minute
+
+// watcherMaxDeliver is how often an orchestration update is delivered before the watcher gives it up. An update that is
+// waiting for its redelivery occupies one of the pending slots of the watcher consumer, and no update is delivered any
+// more once all slots are taken. The limit frees the slots of updates that fail for a reason the watcher does not
+// recognize as permanent. With the delays above, an update is retried for about a day, which is meant to outlast an
+// outage of the database.
+const watcherMaxDeliver = 300
 
 // MessageAck acknowledges a JetStream message. It is implemented by jetstream.Msg.
 type MessageAck interface {
 	Ack() error
 	NakWithDelay(delay time.Duration) error
+	// Term tells the server not to redeliver the message
+	Term() error
+	// Metadata returns the JetStream metadata of the message, which holds how often it was delivered
+	Metadata() (*jetstream.MsgMetadata, error)
 }
 
 // OrchestrationIndexWatcher watches the underlying Jetsream KV subject for orchestration changes and updates the
@@ -55,7 +71,7 @@ type OrchestrationIndexWatcher struct {
 // onMessage records an orchestration update in the index and starts a compensation when an orchestration has failed.
 // The message is acknowledged only once the index transaction has committed. If the index cannot be read or written,
 // or the compensation cannot be started, the transaction is rolled back and the message is rejected so that it is
-// redelivered.
+// redelivered. An update that can never be indexed is dropped instead, see reject.
 func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 	ctx := context.Background()
 
@@ -96,15 +112,22 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 
 		// the orchestration failed, kick off the compensation declared by its definition
 		if orchestration.State == api.OrchestrationStateErrored {
-			if err := w.startCompensationOrchestration(ctx, orchestration); err != nil {
+			err := w.startCompensationOrchestration(ctx, orchestration)
+			switch {
+			case err == nil:
+			case isPermanent(err):
+				// Retrying cannot start the compensation, for example because the definition was deleted or because
+				// the compensation ID is taken by another orchestration. The failure is still recorded in the index,
+				// and the missing compensation is reported.
+				w.monitor.Severef("Orchestration [%s] failed and its compensation cannot be started: %v", orchestration.ID, err)
+			default:
 				return fmt.Errorf("failed to start compensation: %w", err)
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		w.monitor.Warnf("Orchestration %s not indexed, it will be redelivered: %v", orchestration.ID, err)
-		_ = msg.NakWithDelay(watcherRedeliveryDelay)
+		w.reject(orchestration.ID, msg, err)
 		return
 	}
 	if err := msg.Ack(); err != nil {
@@ -112,10 +135,58 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 	}
 }
 
-// CompensationID returns the ID of the compensation orchestration for the given orchestration. It is derived from the
-// orchestration ID so that the compensation is started only once, even if the failure is handled more than once.
+// reject handles an orchestration update that could not be indexed. The update is redelivered after a delay that grows
+// with every delivery, so that a temporary failure, such as an unavailable database, is retried. It is dropped, and not
+// delivered again, if the index can never store it, which the store reports as types.ErrInvalidInput, or if it was
+// delivered watcherMaxDeliver times. An update that keeps failing would otherwise occupy a pending slot of the consumer
+// forever, and enough of them stop the indexing of all orchestrations.
+func (w *OrchestrationIndexWatcher) reject(orchestrationID string, msg MessageAck, cause error) {
+	delivered := deliveryCount(msg)
+	switch {
+	case errors.Is(cause, types.ErrInvalidInput):
+		w.monitor.Severef("Orchestration %s cannot be indexed, its update is dropped: %v", orchestrationID, cause)
+	case delivered >= watcherMaxDeliver:
+		w.monitor.Severef("Orchestration %s not indexed after %d deliveries, its update is dropped: %v", orchestrationID, delivered, cause)
+	default:
+		w.monitor.Warnf("Orchestration %s not indexed, it will be redelivered: %v", orchestrationID, cause)
+		_ = msg.NakWithDelay(redeliveryDelay(delivered))
+		return
+	}
+	if err := msg.Term(); err != nil {
+		w.monitor.Infof("Failed to terminate message for orchestration %s: %v", orchestrationID, err)
+	}
+}
+
+// isPermanent returns whether the error of a compensation start is a client error, which by convention describes a
+// condition that a retry does not change, see the sentinels in the types package. An error that is also marked as
+// recoverable or fatal is not treated as permanent, since those wrap failures of the stores and of NATS.
+func isPermanent(err error) bool {
+	return types.IsClientError(err) && !types.IsRecoverable(err) && !types.IsFatal(err)
+}
+
+// deliveryCount returns how often the message was delivered, including the current delivery. A message without
+// JetStream metadata counts as delivered once.
+func deliveryCount(msg MessageAck) uint64 {
+	metadata, err := msg.Metadata()
+	if err != nil || metadata == nil || metadata.NumDelivered == 0 {
+		return 1
+	}
+	return metadata.NumDelivered
+}
+
+// redeliveryDelay returns how long an update that was delivered the given number of times waits for its next delivery:
+// watcherRedeliveryDelay after the first delivery, doubled after every further one, at most watcherMaxRedeliveryDelay.
+func redeliveryDelay(delivered uint64) time.Duration {
+	delay := watcherRedeliveryDelay
+	for i := uint64(1); i < delivered && delay < watcherMaxRedeliveryDelay; i++ {
+		delay *= 2
+	}
+	return min(delay, watcherMaxRedeliveryDelay)
+}
+
+// CompensationID returns the ID of the compensation orchestration for the given orchestration, see api.CompensationID.
 func CompensationID(orchestrationID string) string {
-	return orchestrationID + "-compensation"
+	return api.CompensationID(orchestrationID)
 }
 
 // startCompensationOrchestration starts an orchestration of the compensation type that the definition of the failed
@@ -183,6 +254,10 @@ func (w *OrchestrationIndexWatcher) findOrchestrationDefinition(ctx context.Cont
 	definitions, err := w.definitionManager.QueryOrchestrationDefinitions(ctx, namespace, idPredicate)
 	if err != nil {
 		return nil, err
+	}
+	if len(definitions) == 0 {
+		// The definition was deleted after the orchestration was started. That is permanent, so it is not retried.
+		return nil, fmt.Errorf("orchestration definition %s in namespace %s: %w", orchestrationDefinitionID, namespace, types.ErrNotFound)
 	}
 	if len(definitions) != 1 {
 		return nil, types.NewFatalError("expected exactly one orchestration definition with ID %s in namespace %s, found %d", orchestrationDefinitionID, namespace, len(definitions))

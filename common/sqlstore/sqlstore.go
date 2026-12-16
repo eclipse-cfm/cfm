@@ -23,7 +23,23 @@ import (
 	"github.com/eclipse-cfm/cfm/common/query"
 	"github.com/eclipse-cfm/cfm/common/store"
 	"github.com/eclipse-cfm/cfm/common/types"
+	"github.com/lib/pq"
 )
+
+// dataExceptionClass is the class of the SQLSTATE codes that Postgres reports when it rejects a value, for example
+// 22001 for a string that is too long for its column.
+const dataExceptionClass = "22"
+
+// writeError classifies the error of an insert or an update. A value that the database rejects is reported as
+// types.ErrInvalidInput: the same entity fails in the same way every time, so that callers can tell it from a failure
+// that is worth a retry, such as a lost connection.
+func writeError(err error) error {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && strings.HasPrefix(string(pqErr.Code), dataExceptionClass) {
+		return fmt.Errorf("%w: %w", types.ErrInvalidInput, err)
+	}
+	return err
+}
 
 // DatabaseRecord represents a complete database row with all column values
 type DatabaseRecord struct {
@@ -170,7 +186,7 @@ func (p *PostgresEntityStore[T]) Create(ctx context.Context, entity T) (T, error
 	).Scan(scanValues...)
 
 	if err != nil {
-		return entity, fmt.Errorf("failed to create entity: %w", err)
+		return entity, fmt.Errorf("failed to create entity: %w", writeError(err))
 	}
 
 	// Convert scan results to entity using the conversion function
@@ -219,7 +235,7 @@ func (p *PostgresEntityStore[T]) Update(ctx context.Context, entity T) error {
 	)
 
 	if err != nil {
-		return fmt.Errorf("failed to update entity: %w", err)
+		return fmt.Errorf("failed to update entity: %w", writeError(err))
 	}
 
 	rowsAffected, err := result.RowsAffected()

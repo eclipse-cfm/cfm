@@ -302,6 +302,40 @@ func OrchestrationKey(namespace string, id string) string {
 	return model.NamespaceOrDefault(namespace) + "." + id
 }
 
+// MaxOrchestrationKeyLength is the longest orchestration key that the orchestration index stores, see OrchestrationKey.
+const MaxOrchestrationKeyLength = 255
+
+// compensationIDSuffix is appended to the ID of a failed orchestration to form the ID of its compensation.
+const compensationIDSuffix = "-compensation"
+
+// CompensationID returns the ID of the compensation orchestration for the given orchestration. It is derived from the
+// orchestration ID so that the compensation is started only once, even if the failure is handled more than once.
+func CompensationID(orchestrationID string) string {
+	return orchestrationID + compensationIDSuffix
+}
+
+// ValidateOrchestrationID returns an error if an orchestration with the given manifest ID cannot be stored and indexed in
+// the given namespace. The ID must be a single token, see model.ValidateManifestID, and short enough for its key, see
+// OrchestrationKey, to fit into the orchestration index. An orchestration that is started by a caller must also leave
+// room for the ID of its compensation, see CompensationID. A compensation, which is started by the Provision Manager with
+// that longer ID, only has to fit itself.
+func ValidateOrchestrationID(namespace string, id string, compensation bool) error {
+	if err := model.ValidateManifestID(id); err != nil {
+		return err
+	}
+	maxLength := MaxOrchestrationKeyLength - len(OrchestrationKey(namespace, ""))
+	if !compensation {
+		maxLength -= len(compensationIDSuffix)
+	}
+	if maxLength < 1 {
+		return errors.New("invalid id: the namespace is too long to hold an orchestration")
+	}
+	if len(id) > maxLength {
+		return fmt.Errorf("invalid id: must be at most %d characters in this namespace", maxLength)
+	}
+	return nil
+}
+
 // InstantiateOrchestration creates and returns an initialized Orchestration based on the provided definition and inputs.
 // It validates activity dependencies and organizes activities into parallel execution steps based on those dependencies.
 func InstantiateOrchestration(id string, correlationID string, orchestrationType model.OrchestrationType, definitionID string, activities []Activity, data map[string]any) (*Orchestration, error) {

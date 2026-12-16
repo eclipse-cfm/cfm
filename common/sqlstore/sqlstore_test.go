@@ -16,6 +16,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"strconv"
 	"testing"
 	"time"
@@ -321,6 +322,54 @@ func TestNewPostgresEntityStore_Update(t *testing.T) {
 	assert.Equal(t, "Updated", updated.Value)
 	assert.Equal(t, true, updated.Metadata["updated"])
 
+}
+
+// A value that the database rejects is reported as invalid input, since writing the same entity again fails in the same
+// way. Other failures, such as a key that already exists, are not.
+func TestNewPostgresEntityStore_WriteRejectedValue(t *testing.T) {
+	setupEntityTable(t)
+	defer CleanupTestData(t, testDB)
+
+	columnNames := []string{"id", "value", "version", "created_at", "metadata"}
+	estore := NewPostgresEntityStore("test_entities", columnNames, recordToEntity, entityToRecord, *createBuilder())
+	ctx := context.Background()
+
+	// each write runs in its own transaction, since a failed statement aborts its transaction
+	write := func(operation func(ctx context.Context) error) error {
+		tx, err := testDB.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		if err := operation(context.WithValue(ctx, SQLTransactionKey, tx)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	create := func(entity *testEntity) error {
+		return write(func(ctx context.Context) error {
+			_, err := estore.Create(ctx, entity)
+			return err
+		})
+	}
+
+	// the version column is an INT, which cannot hold the value
+	outOfRange := &testEntity{ID: "out-of-range", Value: "value", Version: math.MaxInt64, CreatedAt: time.Now()}
+	err := create(outOfRange)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, types.ErrInvalidInput)
+	assert.True(t, types.IsClientError(err))
+
+	entity := &testEntity{ID: "entity", Value: "value", Version: 1, CreatedAt: time.Now()}
+	require.NoError(t, create(entity))
+
+	entity.Version = math.MaxInt64
+	err = write(func(ctx context.Context) error { return estore.Update(ctx, entity) })
+	require.Error(t, err)
+	assert.ErrorIs(t, err, types.ErrInvalidInput)
+
+	// a duplicate key is not a rejected value
+	err = create(&testEntity{ID: "entity", Value: "value", Version: 1, CreatedAt: time.Now()})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, types.ErrInvalidInput)
 }
 
 // TestNewPostgresEntityStore_Delete tests deleting an entity

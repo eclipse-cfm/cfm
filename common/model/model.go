@@ -18,6 +18,8 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-playground/validator/v10"
 )
@@ -60,13 +62,43 @@ func NamespaceOrDefault(namespace string) string {
 	return namespace
 }
 
+// ValidateManifestID returns an error if the given manifest ID is not a single subject token, that is, if it is empty or
+// contains anything other than letters, digits, underscores and hyphens. The ID becomes part of the key under which the
+// orchestration is stored, so dots, which separate key tokens, and the wildcards '*' and '>' are rejected. The Provision
+// Manager also limits the length of the ID, which depends on the namespace of the manifest.
+func ValidateManifestID(id string) error {
+	if !subjectTokenPattern.MatchString(id) {
+		// the ID is not quoted, since it has no length limit at this point
+		return errors.New("invalid id: must consist of letters, digits, '_' and '-'")
+	}
+	return nil
+}
+
+// MaxCorrelationIDLength is the maximum number of characters of the correlation ID of a manifest.
+const MaxCorrelationIDLength = 255
+
+// ValidateCorrelationID returns an error if the given correlation ID is longer than MaxCorrelationIDLength characters or
+// contains control characters. The initiator chooses the correlation ID freely apart from that, since it is only stored
+// and returned in the response, and is never part of a subject or a key.
+func ValidateCorrelationID(correlationID string) error {
+	if utf8.RuneCountInString(correlationID) > MaxCorrelationIDLength {
+		return fmt.Errorf("invalid correlationId: must be at most %d characters", MaxCorrelationIDLength)
+	}
+	if strings.ContainsFunc(correlationID, unicode.IsControl) {
+		return errors.New("invalid correlationId: must not contain control characters")
+	}
+	return nil
+}
+
 // OrchestrationManifest represents the configuration details for the execution of an orchestration.
 //
 // The manifest includes a unique identifier, the orchestration type, and a payload of orchestration-specific data, which
 // will be passed as input to the Orchestration.
 type OrchestrationManifest struct {
-	ID                string            `json:"id" validate:"required"`
-	CorrelationID     string            `json:"correlationId" validate:"required"`
+	// ID identifies the orchestration in its namespace. It is a single token without dots, see ValidateManifestID.
+	ID string `json:"id" validate:"required,manifestid"`
+	// CorrelationID is an ID of the initiator, which is returned in the response, see ValidateCorrelationID.
+	CorrelationID     string            `json:"correlationId" validate:"required,correlationid"`
 	OrchestrationType OrchestrationType `json:"orchestrationType" validate:"required"`
 	Payload           map[string]any    `json:"payload,omitempty"`
 	// ReplyTo is the subject token the Provision Manager publishes the orchestration response to, so that each
@@ -148,6 +180,16 @@ func initValidator() *validator.Validate {
 	// namespace validates namespaces, see ValidateNamespace
 	_ = v.RegisterValidation("namespace", func(fl validator.FieldLevel) bool {
 		return ValidateNamespace(fl.Field().String()) == nil
+	})
+
+	// manifestid validates manifest IDs, see ValidateManifestID
+	_ = v.RegisterValidation("manifestid", func(fl validator.FieldLevel) bool {
+		return ValidateManifestID(fl.Field().String()) == nil
+	})
+
+	// correlationid validates correlation IDs, see ValidateCorrelationID
+	_ = v.RegisterValidation("correlationid", func(fl validator.FieldLevel) bool {
+		return ValidateCorrelationID(fl.Field().String()) == nil
 	})
 	return v
 }

@@ -212,8 +212,10 @@ An orchestration is started with an `OrchestrationManifest`, sent to the subject
 ```
 
 - `id`: Identifies the orchestration in its namespace. A manifest that is sent again with the same type and correlation
-  ID does not start a second orchestration.
-- `correlationId`: An ID of the initiator, returned in the response.
+  ID does not start a second orchestration. The ID consists of letters, digits, `_` and `-`. Together with the
+  namespace it has at most 241 characters, which is 234 characters in the `default` namespace.
+- `correlationId`: An ID of the initiator, returned in the response. It has at most 255 characters and no control
+  characters.
 - `orchestrationType`: The type of the orchestration definition to run.
 - `payload`: The input data, which becomes the initial data of the orchestration.
 - `replyTo`: Optional. A subject token (letters, digits, `_` and `-`) that the response is published to instead of the
