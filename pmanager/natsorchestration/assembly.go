@@ -134,7 +134,8 @@ func (a *natsOrchestratorServiceAssembly) Prepare(ctx *system.InitContext) error
 
 // SetupIndexWatcherConsumer creates or updates the durable consumer that feeds the orchestration index watcher. It reads
 // the stream backing the KV bucket, so updates written while no PM replica is running are delivered once one starts.
-// On first creation it delivers the latest value of every key, which (re)builds the index.
+// On first creation it delivers the latest value of every key, which (re)builds the index. An update is delivered at most
+// watcherMaxDeliver times, so that an update the watcher keeps rejecting does not occupy a pending slot forever.
 func SetupIndexWatcherConsumer(ctx context.Context, client *natsclient.NatsClient, bucket string) (jetstream.Consumer, error) {
 	stream, err := natsclient.GetExistingStream(ctx, client, "KV_"+bucket)
 	if err != nil {
@@ -145,6 +146,7 @@ func SetupIndexWatcherConsumer(ctx context.Context, client *natsclient.NatsClien
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		DeliverPolicy: jetstream.DeliverAllPolicy,
 		FilterSubject: "$KV." + bucket + ".>",
+		MaxDeliver:    watcherMaxDeliver,
 	})
 }
 

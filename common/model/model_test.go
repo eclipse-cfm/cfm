@@ -14,6 +14,7 @@ package model
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -235,4 +236,74 @@ func TestManifestNamespace_JSON(t *testing.T) {
 	var manifest OrchestrationManifest
 	require.NoError(t, json.Unmarshal([]byte(`{"id":"id","namespace":"other"}`), &manifest))
 	assert.Equal(t, "other", manifest.Namespace)
+}
+
+func TestManifestIDValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		id      string
+		wantErr bool
+	}{
+		{"single token", "workspace-acme_deploy-1", false},
+		{"uuid", "0b7e0a1c-6f0d-4d0c-9a53-0d6a4a3b2f11", false},
+		{"dot", "workspace.deploy", true},
+		{"wildcard", "*", true},
+		{"full wildcard", ">", true},
+		{"slash", "workspace/deploy", true},
+		{"space", "workspace deploy", true},
+		{"line break", "workspace\ndeploy", true},
+		{"non-ASCII letter", "wörkspace", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := Validator.Struct(OrchestrationManifest{ID: tt.id, CorrelationID: "corr", OrchestrationType: "type"})
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, ValidationMessage(err), "field 'id' failed the 'manifestid' check")
+				assert.Error(t, ValidateManifestID(tt.id))
+			} else {
+				require.NoError(t, err)
+				assert.NoError(t, ValidateManifestID(tt.id))
+			}
+		})
+	}
+}
+
+func TestValidateManifestID_Empty(t *testing.T) {
+	assert.Error(t, ValidateManifestID(""))
+}
+
+func TestManifestCorrelationIDValidation(t *testing.T) {
+	tests := []struct {
+		name          string
+		correlationID string
+		wantErr       bool
+	}{
+		{"free text", "did:web:acme.example.com / tenant 1", false},
+		{"longest", strings.Repeat("c", MaxCorrelationIDLength), false},
+		{"longest with multi-byte characters", strings.Repeat("ö", MaxCorrelationIDLength), false},
+		{"too long", strings.Repeat("c", MaxCorrelationIDLength+1), true},
+		{"NUL character", "acme\x00", true},
+		{"line break", "acme\ntenant", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := Validator.Struct(OrchestrationManifest{ID: "id", CorrelationID: tt.correlationID, OrchestrationType: "type"})
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, ValidationMessage(err), "field 'correlationId' failed the 'correlationid' check")
+				assert.Error(t, ValidateCorrelationID(tt.correlationID))
+			} else {
+				require.NoError(t, err)
+				assert.NoError(t, ValidateCorrelationID(tt.correlationID))
+			}
+		})
+	}
+}
+
+// A manifest that arrives over NATS is not checked for required fields, so an empty correlation ID stays valid there
+func TestValidateCorrelationID_Empty(t *testing.T) {
+	assert.NoError(t, ValidateCorrelationID(""))
 }

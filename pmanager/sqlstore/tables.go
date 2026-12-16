@@ -27,6 +27,9 @@ const (
 
 // Note fields are quoted to avoid some IDEs (Goland) reformatting them to uppercase
 
+// createOrchestrationEntriesTable creates the table of the orchestration index. The id column holds the orchestration
+// key, see api.OrchestrationKey. Its length is api.MaxOrchestrationKeyLength, and the length of the correlation_id
+// column is model.MaxCorrelationIDLength: the Provision Manager only starts orchestrations that fit.
 func createOrchestrationEntriesTable(db sqlstore.Executor) error {
 	_, err := db.Exec(fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS %[1]s (

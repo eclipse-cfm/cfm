@@ -124,6 +124,29 @@ func TestCreateOrchestration_IDConflict(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
+// A manifest whose ID or correlation ID cannot be stored is rejected before the orchestration is started
+func TestCreateOrchestration_RejectsInvalidIDs(t *testing.T) {
+	bodies := map[string]string{
+		"ID with a dot":           `{"id":"orchestration.1","correlationId":"profile-1","orchestrationType":"vpa.deploy"}`,
+		"ID with a wildcard":      `{"id":"orchestration-*","correlationId":"profile-1","orchestrationType":"vpa.deploy"}`,
+		"correlation ID too long": `{"id":"orchestration-1","correlationId":"` + strings.Repeat("c", 256) + `","orchestrationType":"vpa.deploy"}`,
+	}
+
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			// the provision manager would accept the manifest
+			pm := &fakeProvisionManager{orchestration: newTestOrchestration()}
+			claims := &cfmauth.Claims{Subject: "client-1", Scopes: []string{scopePmWrite}}
+			router := newClaimsRouter(NewHandler(pm, nil, nil, system.NoopMonitor{}), claims)
+
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/orchestrations", strings.NewReader(body)))
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+		})
+	}
+}
+
 // fakeDefinitionManager records the orchestration definitions it is asked to create
 type fakeDefinitionManager struct {
 	api.DefinitionManager

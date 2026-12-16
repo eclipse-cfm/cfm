@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/eclipse-cfm/cfm/common/types"
 	"github.com/eclipse-cfm/cfm/pmanager/api"
 	aMocks "github.com/eclipse-cfm/cfm/pmanager/api/mocks"
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -415,6 +417,150 @@ func TestOnMessage_RedeliveredFailure_SameCompensationID(t *testing.T) {
 	assert.Equal(t, []string{"orch-1-compensation", "orch-1-compensation"}, manifestIDs)
 }
 
+// The index can never store the entry - verify the update is dropped instead of being redelivered forever
+func TestOnMessage_CreateInvalidInput_TermNotNak(t *testing.T) {
+	mockStore := mocks.NewMockEntityStore[*api.OrchestrationEntry](t)
+	watcher := createTestWatcher(mockStore, &store.NoOpTransactionContext{}, &aMocks.MockProvisionManager{}, &aMocks.MockDefinitionManager{})
+
+	// what the SQL store returns for a value that is too long for its column
+	tooLong := fmt.Errorf("failed to create entity: %w: %w", types.ErrInvalidInput, errors.New("pq: value too long for type character varying(255)"))
+	mockStore.EXPECT().FindByID(mock.Anything, "default.orch-1").Return(nil, types.ErrNotFound).Once()
+	mockStore.EXPECT().Create(mock.Anything, mock.Anything).Return(nil, tooLong).Once()
+
+	msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning))
+
+	watcher.onMessage(msg.Data, msg)
+
+	assert.Equal(t, 1, msg.TermCalls, "an update that can never be indexed should be terminated")
+	assert.Equal(t, 0, msg.NakCalls)
+	assert.Equal(t, 0, msg.AckCalls)
+}
+
+// The index can never store the update of an existing entry - verify the update is dropped
+func TestOnMessage_UpdateInvalidInput_TermNotNak(t *testing.T) {
+	mockStore := mocks.NewMockEntityStore[*api.OrchestrationEntry](t)
+	watcher := createTestWatcher(mockStore, &store.NoOpTransactionContext{}, &aMocks.MockProvisionManager{}, &aMocks.MockDefinitionManager{})
+
+	existingEntry := &api.OrchestrationEntry{ID: "orch-1", CorrelationID: "corr-1", State: api.OrchestrationStateRunning, StateTimestamp: time.Now()}
+	mockStore.EXPECT().FindByID(mock.Anything, "default.orch-1").Return(existingEntry, nil).Once()
+	mockStore.EXPECT().Update(mock.Anything, mock.Anything).Return(fmt.Errorf("failed to update entity: %w", types.ErrInvalidInput)).Once()
+
+	msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateCompleted))
+
+	watcher.onMessage(msg.Data, msg)
+
+	assert.Equal(t, 1, msg.TermCalls)
+	assert.Equal(t, 0, msg.NakCalls)
+	assert.Equal(t, 0, msg.AckCalls)
+}
+
+// A failure that may be temporary is retried with a growing delay
+func TestOnMessage_Redelivery_DelayGrows(t *testing.T) {
+	tests := []struct {
+		delivered uint64
+		delay     time.Duration
+	}{
+		{0, 5 * time.Second}, // no metadata counts as the first delivery
+		{1, 5 * time.Second},
+		{2, 10 * time.Second},
+		{3, 20 * time.Second},
+		{6, 160 * time.Second},
+		{7, 5 * time.Minute},
+		{8, 5 * time.Minute},
+		{watcherMaxDeliver - 1, 5 * time.Minute},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("delivery %d", tt.delivered), func(t *testing.T) {
+			mockStore := mocks.NewMockEntityStore[*api.OrchestrationEntry](t)
+			watcher := createTestWatcher(mockStore, &store.NoOpTransactionContext{}, &aMocks.MockProvisionManager{}, &aMocks.MockDefinitionManager{})
+			mockStore.EXPECT().FindByID(mock.Anything, "default.orch-1").Return(nil, errors.New("database connection failed")).Once()
+
+			msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning))
+			msg.Delivered = tt.delivered
+
+			watcher.onMessage(msg.Data, msg)
+
+			assert.Equal(t, []time.Duration{tt.delay}, msg.NakDelays)
+			assert.Equal(t, 0, msg.TermCalls)
+			assert.Equal(t, 0, msg.AckCalls)
+		})
+	}
+}
+
+// An update that still fails on its last delivery is dropped, so that it frees its pending slot of the consumer
+func TestOnMessage_LastDelivery_TermNotNak(t *testing.T) {
+	for _, delivered := range []uint64{watcherMaxDeliver, watcherMaxDeliver + 1} {
+		mockStore := mocks.NewMockEntityStore[*api.OrchestrationEntry](t)
+		watcher := createTestWatcher(mockStore, &store.NoOpTransactionContext{}, &aMocks.MockProvisionManager{}, &aMocks.MockDefinitionManager{})
+		mockStore.EXPECT().FindByID(mock.Anything, "default.orch-1").Return(nil, errors.New("database connection failed")).Once()
+
+		msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning))
+		msg.Delivered = delivered
+
+		watcher.onMessage(msg.Data, msg)
+
+		assert.Equal(t, 1, msg.TermCalls)
+		assert.Equal(t, 0, msg.NakCalls)
+		assert.Equal(t, 0, msg.AckCalls)
+	}
+}
+
+// The compensation can never be started - verify the failure is indexed and the update is not redelivered
+func TestOnMessage_CompensationPermanentError_IndexedAndAcked(t *testing.T) {
+	definition := []api.OrchestrationDefinition{{CompensationType: "test.rollback"}}
+	tests := []struct {
+		name        string
+		definitions []api.OrchestrationDefinition
+		startErr    error
+	}{
+		{"definition was deleted", []api.OrchestrationDefinition{}, nil},
+		{"compensation ID is taken", definition, fmt.Errorf("orchestration orch-1-compensation already exists: %w", types.ErrConflict)},
+		{"compensation manifest is invalid", definition, types.NewClientError("invalid id: must be at most 247 characters in this namespace")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			index := createTestStore(t)
+			pManager := &aMocks.MockProvisionManager{}
+			pManager.On("Start", mock.Anything, mock.Anything).Return(nil, tt.startErr)
+			definitionManager := &aMocks.MockDefinitionManager{}
+			definitionManager.On("QueryOrchestrationDefinitions", mock.Anything, model.DefaultNamespace, mock.Anything).Return(tt.definitions, nil)
+			watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, pManager, definitionManager)
+
+			msg := failOrchestration(t, index, watcher, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning))
+
+			assert.Equal(t, 1, msg.AckCalls)
+			assert.Equal(t, 0, msg.NakCalls)
+			assert.Equal(t, 0, msg.TermCalls)
+			entry, err := index.FindByID(t.Context(), "default.orch-1")
+			assert.NoError(t, err)
+			assert.Equal(t, api.OrchestrationStateErrored, entry.State)
+		})
+	}
+}
+
+// A client error that is wrapped by a recoverable or a fatal error comes from a store or from NATS - verify it is retried
+func TestOnMessage_CompensationWrappedClientError_NakWithDelay(t *testing.T) {
+	for _, startErr := range []error{
+		types.NewRecoverableWrappedError(types.ErrConflict, "error executing orchestration"),
+		types.NewFatalWrappedError(types.ErrNotFound, "error performing de-duplication"),
+	} {
+		index := createTestStore(t)
+		pManager := &aMocks.MockProvisionManager{}
+		pManager.On("Start", mock.Anything, mock.Anything).Return(nil, startErr)
+		definitionManager := &aMocks.MockDefinitionManager{}
+		definitionManager.On("QueryOrchestrationDefinitions", mock.Anything, model.DefaultNamespace, mock.Anything).Return([]api.OrchestrationDefinition{{CompensationType: "test.rollback"}}, nil)
+		watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, pManager, definitionManager)
+
+		msg := failOrchestration(t, index, watcher, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning))
+
+		assert.Equal(t, 0, msg.AckCalls)
+		assert.Equal(t, 0, msg.TermCalls)
+		assert.Equal(t, []time.Duration{watcherRedeliveryDelay}, msg.NakDelays)
+	}
+}
+
 // failingCommitTransactionContext runs the callback and then fails, as a commit error would.
 type failingCommitTransactionContext struct{}
 
@@ -425,12 +571,15 @@ func (failingCommitTransactionContext) Execute(ctx context.Context, callback fun
 	return errors.New("commit failed")
 }
 
-// MockMessage implements MessageAck interface for testing Nak/Ack calls
+// MockMessage implements MessageAck interface for testing Nak/Ack/Term calls
 type MockMessage struct {
 	Data      []byte
 	NakCalls  int
 	AckCalls  int
+	TermCalls int
 	NakDelays []time.Duration
+	// Delivered is how often the message was delivered. Zero stands for a message without JetStream metadata.
+	Delivered uint64
 }
 
 func NewMockMessage(data []byte) *MockMessage {
@@ -446,4 +595,16 @@ func (m *MockMessage) NakWithDelay(delay time.Duration) error {
 func (m *MockMessage) Ack() error {
 	m.AckCalls++
 	return nil
+}
+
+func (m *MockMessage) Term() error {
+	m.TermCalls++
+	return nil
+}
+
+func (m *MockMessage) Metadata() (*jetstream.MsgMetadata, error) {
+	if m.Delivered == 0 {
+		return nil, errors.New("no metadata")
+	}
+	return &jetstream.MsgMetadata{NumDelivered: m.Delivered}, nil
 }

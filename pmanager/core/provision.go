@@ -54,6 +54,15 @@ func (p provisionManager) Start(ctx context.Context, manifest *model.Orchestrati
 	}
 	namespace := manifest.Namespace
 
+	// An orchestration that the index cannot store would never be indexed, so its ID and correlation ID are checked
+	// before anything is stored. A compensation is started with the ID that was reserved for it.
+	if err := api.ValidateOrchestrationID(namespace, manifest.ID, manifest.CompensatedManifestID != ""); err != nil {
+		return nil, types.NewClientError("%s", err.Error())
+	}
+	if err := model.ValidateCorrelationID(manifest.CorrelationID); err != nil {
+		return nil, types.NewClientError("%s", err.Error())
+	}
+
 	if manifest.ReplyTo != "" {
 		if err := model.ValidateReplyTo(manifest.ReplyTo); err != nil {
 			return nil, types.NewClientError("%s", err.Error())
