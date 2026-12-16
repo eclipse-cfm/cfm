@@ -14,6 +14,7 @@ package e2etests
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -66,6 +67,7 @@ func Test_VerifyLeastPrivilegeNatsUsers_KeyManagementEvents(t *testing.T) {
 	t.Setenv(p+"_NATS_AUTH_METHOD", natsclient.AuthMethodUserInfo)
 	t.Setenv(p+"_NATS_AUTH_USERNAME", agentName)
 	t.Setenv(p+"_NATS_AUTH_PASSWORD", agentName+"-secret")
+	t.Setenv(p+"_NATS_INBOXPREFIX", inboxPrefix(agentName))
 
 	proc := &captureProcessor{received: make(chan lifecycleagent.EventContext[lifecycleagent.CloudEvent[itemCreated]], 1)}
 	shutdown := make(chan struct{})
@@ -89,7 +91,7 @@ func Test_VerifyLeastPrivilegeNatsUsers_KeyManagementEvents(t *testing.T) {
 		return err == nil
 	}, testTimeout, eventsPoll, "agent durable consumer should be created")
 
-	identityHub := connectAs(t, nt.URI, "identityhub")
+	identityHub := connectAs(t, nt.URI, identityHubUser)
 	_, err = identityHub.Publish(ctx, "events.keypair.activated",
 		[]byte(`{"specversion":"1.0","id":"evt-1","source":"/identityhub","type":"keypair.activated","data":{"itemId":"42"}}`))
 	require.NoError(t, err)
@@ -125,7 +127,8 @@ func Test_VerifyLeastPrivilegeNatsUsers_KeyManagementEvents(t *testing.T) {
 
 // Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated verifies that the documented permissions keep the managers
 // and agents of two namespaces that share the Provision Manager apart: neither can publish to the subjects of the other
-// namespace, nor read or write its orchestration state, nor consume its activities.
+// namespace, nor read or write its orchestration state, nor consume its activities, nor read the replies to the requests
+// of another component.
 func Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
@@ -211,6 +214,42 @@ func Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated(t *testing.T) {
 		_, err = natsclient.SetupActivityConsumer(consumerCtx, agentStream, model.DefaultNamespace, "test-activity")
 		assert.Error(t, err)
 	})
+
+	// subscribe returns the permission error of the server, or nil when the user may subscribe to the subject
+	subscribe := func(user string, subject string) error {
+		connection, err := nats.Connect(nt.URI, nats.UserInfo(user, user+"-secret"), nats.PermissionErrOnSubscribe(true))
+		require.NoError(t, err)
+		defer connection.Close()
+		subscription, err := connection.SubscribeSync(subject)
+		require.NoError(t, err)
+		// the server has processed the subscription, and reported a violation, once the flush returns
+		require.NoError(t, connection.Flush())
+		_, err = subscription.NextMsg(100 * time.Millisecond)
+		if errors.Is(err, nats.ErrTimeout) {
+			return nil
+		}
+		return err
+	}
+
+	t.Run("a component subscribes to its own inbox only", func(t *testing.T) {
+		users := []string{"tmanager", "pmanager", "test-activity-agent", "second-manager", "second-test-activity-agent", "keymanagement-agent"}
+		for _, user := range users {
+			assert.NoError(t, subscribe(user, inboxPrefix(user)+".>"), "%s should subscribe to its own inbox", user)
+			// the default inbox of NATS clients, which IdentityHub uses
+			assert.ErrorIs(t, subscribe(user, "_INBOX.>"), nats.ErrPermissionViolation, "%s should not subscribe to the default inbox", user)
+			assert.ErrorIs(t, subscribe(user, ">"), nats.ErrPermissionViolation, "%s should not subscribe to all subjects", user)
+			for _, other := range users {
+				if other != user {
+					assert.ErrorIs(t, subscribe(user, inboxPrefix(other)+".>"), nats.ErrPermissionViolation,
+						"%s should not subscribe to the inbox of %s", user, other)
+				}
+			}
+		}
+		for _, user := range users {
+			assert.ErrorIs(t, subscribe(identityHubUser, inboxPrefix(user)+".>"), nats.ErrPermissionViolation,
+				"identityhub should not subscribe to the inbox of %s", user)
+		}
+	})
 }
 
 // readLeastPrivilegeConfig returns the documented authorization block, optionally with an extra unrestricted admin user
@@ -228,10 +267,23 @@ func readLeastPrivilegeConfig(t *testing.T, withAdmin bool) string {
 	return block
 }
 
-// connectAs opens a JetStream context for one of the documented users, whose password is "<user>-secret".
+// identityHubUser is the documented user that is not a CFM component and keeps the default inbox of NATS clients.
+const identityHubUser = "identityhub"
+
+// inboxPrefix returns the documented inbox prefix of a CFM component, "_INBOX_<user>".
+func inboxPrefix(user string) string {
+	return "_INBOX_" + user
+}
+
+// connectAs opens a JetStream context for one of the documented users, whose password is "<user>-secret". The
+// connection uses the documented inbox prefix of the user, as the component does through natsclient.InboxPrefixKey.
 func connectAs(t *testing.T, uri string, user string) jetstream.JetStream {
 	t.Helper()
-	connection, err := nats.Connect(uri, nats.UserInfo(user, user+"-secret"))
+	options := []nats.Option{nats.UserInfo(user, user+"-secret")}
+	if user != identityHubUser {
+		options = append(options, nats.CustomInboxPrefix(inboxPrefix(user)))
+	}
+	connection, err := nats.Connect(uri, options...)
 	require.NoError(t, err)
 	t.Cleanup(connection.Close)
 	js, err := jetstream.New(connection)

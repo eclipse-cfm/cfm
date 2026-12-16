@@ -174,18 +174,20 @@ which is the default, every component must authenticate, see
 user per component.
 
 1. Stop the Provision Manager, the agent and NATS, and start NATS with [`nats/nats-auth.conf`](nats/nats-auth.conf).
-   It defines the users `pmanager`, `sample-agent` and `sample-manager`, each limited to the subjects it needs:
+   It defines the users `pmanager`, `sample-agent` and `sample-manager`, each limited to the subjects it needs and to
+   its own inbox prefix `_INBOX_<user>` for the replies to its requests:
 
    ```sh
    docker run --rm -p 4222:4222 -v "$PWD/samples/nats/nats-auth.conf:/etc/nats/nats.conf" nats:2 -c /etc/nats/nats.conf
    ```
 
-2. Start the Provision Manager with its user. The keys are `nats.auth.method`, `nats.auth.username` and
-   `nats.auth.password` under the prefix of the component:
+2. Start the Provision Manager with its user and its inbox prefix. The keys are `nats.auth.method`,
+   `nats.auth.username`, `nats.auth.password` and `nats.inboxPrefix` under the prefix of the component:
 
    ```sh
    PM_URI=nats://localhost:4222 PM_BUCKET=cfm-bucket PM_STREAM=cfm-stream PM_AUTH_ENABLED=false \
      PM_NATS_AUTH_METHOD=userinfo PM_NATS_AUTH_USERNAME=pmanager PM_NATS_AUTH_PASSWORD=pmanager-secret \
+     PM_NATS_INBOXPREFIX=_INBOX_pmanager \
      go run ./pmanager/cmd/server -mode development
    ```
 
@@ -198,17 +200,17 @@ user per component.
    ```sh
    SAMPLEAGENT_URI=nats://localhost:4222 SAMPLEAGENT_BUCKET=cfm-bucket SAMPLEAGENT_STREAM=cfm-stream \
      SAMPLEAGENT_NATS_AUTH_METHOD=userinfo SAMPLEAGENT_NATS_AUTH_USERNAME=sample-agent \
-     SAMPLEAGENT_NATS_AUTH_PASSWORD=sample-agent-secret \
+     SAMPLEAGENT_NATS_AUTH_PASSWORD=sample-agent-secret SAMPLEAGENT_NATS_INBOXPREFIX=_INBOX_sample-agent \
      go run ./samples/agent
    ```
 
 4. Register the definitions as in [Register the definitions](#register-the-definitions), then run the manager with its
-   user. The sample manager resolves the same keys with `natsclient.AuthFromConfig`, under the prefix
-   `SAMPLEMANAGER_`:
+   user. The sample manager resolves the same keys with `natsclient.AuthFromConfig` and
+   `natsclient.InboxPrefixKey`, under the prefix `SAMPLEMANAGER_`:
 
    ```sh
    SAMPLEMANAGER_NATS_AUTH_METHOD=userinfo SAMPLEMANAGER_NATS_AUTH_USERNAME=sample-manager \
-     SAMPLEMANAGER_NATS_AUTH_PASSWORD=sample-manager-secret \
+     SAMPLEMANAGER_NATS_AUTH_PASSWORD=sample-manager-secret SAMPLEMANAGER_NATS_INBOXPREFIX=_INBOX_sample-manager \
      go run ./samples/manager -workspace acme
    ```
 
@@ -219,6 +221,9 @@ Without the credentials, the components cannot use NATS any more:
   orchestration. The log of the NATS server shows the `authentication error`.
 - The agent without the variables does not start in production mode:
   `anonymous NATS connections are not allowed in production mode`.
+- A component that authenticates but has no inbox prefix, or one that does not match the permissions of its user,
+  cannot receive any reply. It fails at startup when its first request times out, and the log of the NATS server shows
+  a `Subscription Violation`.
 
 The permissions also separate the components. The user `sample-manager` can start orchestrations, but it cannot publish
 activity messages or responses, and it cannot use another namespace. With `-namespace team-a` it prints

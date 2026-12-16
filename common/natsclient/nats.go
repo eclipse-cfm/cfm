@@ -52,13 +52,16 @@ type ClientConfig struct {
 	Auth AuthStrategy
 	// TLS enables TLS, and mutual TLS when a client certificate is set; nil uses the transport implied by URL.
 	TLS *TLSConfig
+	// InboxPrefix is the subject prefix of the reply subjects (inboxes) of the connection, see InboxPrefixKey; empty uses
+	// the NATS default "_INBOX", which all clients without a prefix share.
+	InboxPrefix string
 	// Resources configures the streams and the key-value bucket the client creates when they don't exist yet.
 	Resources JetStreamConfig
 }
 
 // NewNatsClient creates and returns a new NatsClient instance connected according to the given config. Default
-// connection resilience options are always applied; TLS and authentication options derived from cfg.TLS and cfg.Auth and any extra
-// options are appended after them and take precedence.
+// connection resilience options are always applied; the TLS, authentication and inbox options derived from cfg.TLS,
+// cfg.Auth and cfg.InboxPrefix and any extra options are appended after them and take precedence.
 // Returns an error if the Connection to NATS or JetStream initialization fails.
 func NewNatsClient(cfg ClientConfig, extra ...nats.Option) (*NatsClient, error) {
 	options := []nats.Option{
@@ -81,6 +84,12 @@ func NewNatsClient(cfg ClientConfig, extra ...nats.Option) (*NatsClient, error) 
 			return nil, fmt.Errorf("failed to configure NATS authentication: %w", err)
 		}
 		options = append(options, authOptions...)
+	}
+	if cfg.InboxPrefix != "" {
+		if err := validateInboxPrefix(cfg.InboxPrefix); err != nil {
+			return nil, fmt.Errorf("failed to configure NATS inbox prefix: %w", err)
+		}
+		options = append(options, nats.CustomInboxPrefix(cfg.InboxPrefix))
 	}
 	options = append(options, extra...)
 

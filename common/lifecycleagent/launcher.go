@@ -175,7 +175,7 @@ func loadAgentConfig(name string, configPrefix string, defaultSubjects []string,
 
 	return &agentConfig{
 		Name:         name,
-		ClientConfig: natsclient.ClientConfig{URL: uri, Bucket: bucketValue, Auth: auth, TLS: natsclient.TLSFromConfig(vConfig), Resources: jetStreamConfig},
+		ClientConfig: natsclient.ClientConfig{URL: uri, Bucket: bucketValue, Auth: auth, TLS: natsclient.TLSFromConfig(vConfig), InboxPrefix: vConfig.GetString(natsclient.InboxPrefixKey), Resources: jetStreamConfig},
 		StreamName:   streamValue,
 		Subjects:     subjects,
 		CreateStream: createStream,
