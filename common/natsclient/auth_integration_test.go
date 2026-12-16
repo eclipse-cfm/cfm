@@ -130,3 +130,33 @@ func TestNatsClient_NKeyAuth_InvalidSeed(t *testing.T) {
 		natsclient.NKeyAuth{SeedFile: seedFile})
 	require.Errorf(t, err, "invalid seed file")
 }
+
+// inboxPrefixAuthorization limits the user to the inbox prefix "_INBOX_cfm" for the replies to its requests.
+const inboxPrefixAuthorization = `authorization {
+	users = [
+		{ user: "cfm", password: "s3cret", permissions: { publish = { allow = [">"] }, subscribe = { allow = ["_INBOX_cfm.>"] } } }
+	]
+}`
+
+func TestNatsClient_InboxPrefix(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), authTestTimeout)
+	defer cancel()
+
+	auth := natsclient.UserInfoAuth{Username: "cfm", Password: "s3cret"}
+	nt, err := natsfixtures.SetupNatsContainerWithConfig(ctx, "cfm-bucket", inboxPrefixAuthorization, nil,
+		natsclient.ClientConfig{Auth: auth, InboxPrefix: "_INBOX_cfm"})
+	require.NoError(t, err)
+	defer natsfixtures.TeardownNatsContainer(ctx, nt)
+
+	verifyKVRoundTrip(t, ctx, nt.Client)
+
+	t.Run("a client without the prefix receives no replies", func(t *testing.T) {
+		_, err := natsclient.NewNatsClient(natsclient.ClientConfig{URL: nt.URI, Bucket: "cfm-bucket", Auth: auth})
+		require.Error(t, err)
+	})
+
+	t.Run("a client with another prefix receives no replies", func(t *testing.T) {
+		_, err := natsclient.NewNatsClient(natsclient.ClientConfig{URL: nt.URI, Bucket: "cfm-bucket", Auth: auth, InboxPrefix: "_INBOX_other"})
+		require.Error(t, err)
+	})
+}

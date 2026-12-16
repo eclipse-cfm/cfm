@@ -58,10 +58,11 @@ if err != nil {
 	return err
 }
 client, err := natsclient.NewNatsClient(natsclient.ClientConfig{
-	URL:    config.GetString("uri"),
-	Bucket: config.GetString("bucket"),
-	Auth:   auth,
-	TLS:    natsclient.TLSFromConfig(config),
+	URL:         config.GetString("uri"),
+	Bucket:      config.GetString("bucket"),
+	Auth:        auth,
+	TLS:         natsclient.TLSFromConfig(config),
+	InboxPrefix: config.GetString(natsclient.InboxPrefixKey), // section 3
 })
 ```
 
@@ -219,6 +220,43 @@ Adapting the file to a deployment:
   `$JS.API.STREAM.CREATE.<stream>` and `$JS.API.STREAM.CREATE.KV_<bucket>` from all users. Components only call them
   when the stream or bucket does not exist.
 
+### Give each component its own inbox
+
+A NATS client receives the replies to its requests on inbox subjects: the orchestration state it reads from the bucket,
+the messages it fetches from its consumer and the answers of the JetStream API. By default every client uses the prefix
+`_INBOX`, so a user that may subscribe to `_INBOX.>` can read the replies of all other users, across namespaces.
+
+Each component therefore gets an inbox prefix of its own, and its user may only subscribe to that prefix:
+
+| Key                | Description                                                                                         |
+|--------------------|-----------------------------------------------------------------------------------------------------|
+| `nats.inboxPrefix` | Prefix of the reply subjects of the component, for example `_INBOX_pmanager`. Unset: the NATS default `_INBOX` |
+
+```sh
+PM_NATS_INBOXPREFIX=_INBOX_pmanager
+```
+
+```
+PMANAGER = {
+  publish = { ... }
+  subscribe = { allow = ["_INBOX_pmanager.>"] }
+}
+```
+
+- `least-privilege.conf` uses `_INBOX_<user>` for every CFM component. Any literal subject without wildcards works, as
+  long as no subscribe permission of another user covers it. Do not put it under `_INBOX.`, which a client without a
+  prefix uses.
+- The Provision Manager and the agents built on `pmanager/natsagent` or `common/lifecycleagent` read the key without
+  any code. A component with its own client passes it as `ClientConfig.InboxPrefix`, as in the
+  [example of section 1](#which-components-read-these-keys).
+- The prefix and the permission must match. A component whose user may not subscribe to its inbox prefix receives no
+  reply: its first request at startup times out, and the log of the NATS server shows a `Subscription Violation`.
+- A client that is not a CFM component, such as IdentityHub in the example, keeps the default `_INBOX.>`. It cannot
+  read the replies of the CFM components, because none of them uses that prefix.
+
+The end-to-end test `Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated` checks that a component cannot subscribe
+to the inbox of another one or to the shared default.
+
 ### Known limitations
 
 The permissions narrow what a compromised component can do, but some trust remains by design:
@@ -233,8 +271,6 @@ The permissions narrow what a compromised component can do, but some trust remai
   so even managers and lifecycle agents need `$JS.API.STREAM.CREATE.KV_<bucket>` unless the bucket is provisioned out of
   band. No component needs to update an existing bucket, and only a stream created before namespaces were introduced
   needs to be updated once, see [Namespaces](../namespaces.md#upgrading).
-- **Replies share the `_INBOX.>` namespace.** Components can subscribe to each other's request replies. NATS supports
-  per-user inbox prefixes, but CFM does not configure them yet.
 
 ## 4. Make JetStream resources durable
 

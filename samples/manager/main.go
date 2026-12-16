@@ -56,10 +56,10 @@ func run(uri string, bucket string, streamName string, namespace string, orchest
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	// The manager reads the same NATS authentication and TLS keys as every CFM component (nats.auth.* and nats.tls.*),
-	// see docs/developer/nats/README.md. A component normally passes runtime.LoadMode() as the mode, which refuses an
-	// anonymous connection in production mode. The sample always allows it, so that it runs against a local NATS
-	// without authentication.
+	// The manager reads the same NATS authentication, TLS and inbox keys as every CFM component (nats.auth.*, nats.tls.*
+	// and nats.inboxPrefix), see docs/developer/nats/README.md. A component normally passes runtime.LoadMode() as the
+	// mode, which refuses an anonymous connection in production mode. The sample always allows it, so that it runs
+	// against a local NATS without authentication.
 	config := system.LoadConfigOrPanic(configPrefix)
 	auth, err := natsclient.AuthFromConfig(config, system.DevelopmentMode)
 	if err != nil {
@@ -67,10 +67,11 @@ func run(uri string, bucket string, streamName string, namespace string, orchest
 	}
 
 	client, err := natsclient.NewNatsClient(natsclient.ClientConfig{
-		URL:    uri,
-		Bucket: bucket,
-		Auth:   auth,
-		TLS:    natsclient.TLSFromConfig(config),
+		URL:         uri,
+		Bucket:      bucket,
+		Auth:        auth,
+		TLS:         natsclient.TLSFromConfig(config),
+		InboxPrefix: config.GetString(natsclient.InboxPrefixKey),
 	})
 	if err != nil {
 		return err

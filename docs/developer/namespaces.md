@@ -64,8 +64,10 @@ namespace, and refuses to run an activity whose state names another namespace.
 
 Since every subject and every key of a namespace starts with the namespace, NATS permissions can keep the namespaces apart:
 a manager may only publish `event.<namespace>.cfm-orchestration`, and an agent only `event.<namespace>.>` and
-`$KV.<bucket>.<namespace>.>`. [`least-privilege.conf`](nats/least-privilege.conf) has an example for a second namespace,
-and the end-to-end test `Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated` checks it.
+`$KV.<bucket>.<namespace>.>`. Each component also has its own
+[inbox prefix](nats/README.md#give-each-component-its-own-inbox), so that it cannot read the replies to the requests of
+a component of another namespace. [`least-privilege.conf`](nats/least-privilege.conf) has an example for a second
+namespace, and the end-to-end test `Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated` checks it.
 
 ## REST API
 
