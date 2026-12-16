@@ -32,7 +32,7 @@ Postgres advisory lock, so replicas, and a manager and the PM sharing a database
 
 The PM fills the orchestration index from the updates of the key-value bucket. An update that cannot be written, for
 example while the database is unavailable, is delivered again after 5 seconds. The delay doubles with every delivery
-up to 5 minutes. After 300 deliveries, which is about a day, the PM drops the update and logs an error.
+up to 5 minutes. After 25 redeliveries, which is about 100 minutes, the PM drops the update and logs an error.
 
 An update that the index can never store, such as a value that is too long for its column, is dropped at once with an
 error in the log. The PM rejects the IDs of such orchestrations when they are started, so this only concerns

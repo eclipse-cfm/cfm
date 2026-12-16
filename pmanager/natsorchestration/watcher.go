@@ -39,12 +39,15 @@ const watcherRedeliveryDelay = 5 * time.Second
 // watcherMaxRedeliveryDelay is the longest time a rejected orchestration update waits before it is redelivered.
 const watcherMaxRedeliveryDelay = 5 * time.Minute
 
-// watcherMaxDeliver is how often an orchestration update is delivered before the watcher gives it up. An update that is
-// waiting for its redelivery occupies one of the pending slots of the watcher consumer, and no update is delivered any
-// more once all slots are taken. The limit frees the slots of updates that fail for a reason the watcher does not
-// recognize as permanent. With the delays above, an update is retried for about a day, which is meant to outlast an
-// outage of the database.
-const watcherMaxDeliver = 300
+// watcherMaxRedeliveries is how often a rejected orchestration update is delivered again before the watcher gives it up.
+// An update that is waiting for its redelivery occupies one of the pending slots of the watcher consumer, and no update
+// is delivered any more once all slots are taken. The limit frees the slots of updates that fail for a reason the
+// watcher does not recognize as permanent. With the delays above, an update is retried for about 100 minutes.
+const watcherMaxRedeliveries = 25
+
+// watcherMaxDeliver is how often an orchestration update is delivered at most: once, and then watcherMaxRedeliveries
+// times again.
+const watcherMaxDeliver = watcherMaxRedeliveries + 1
 
 // MessageAck acknowledges a JetStream message. It is implemented by jetstream.Msg.
 type MessageAck interface {
