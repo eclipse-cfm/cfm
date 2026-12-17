@@ -68,7 +68,7 @@ func runReplyToResponseTest(t *testing.T, processor api.ActivityProcessor, engin
 			}
 			return revision + 1, nil
 		})
-	mockClient.EXPECT().Publish(mock.Anything, expectedSubject, mock.Anything).
+	mockClient.EXPECT().Publish(mock.Anything, expectedSubject, mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, _ string, payload []byte, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
 			var response model.OrchestrationResponse
 			require.NoError(t, json.Unmarshal(payload, &response))

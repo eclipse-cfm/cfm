@@ -185,6 +185,13 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 		ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
 	}
 
+	if finishedBy(orchestration, oMessage.Activity.ID) {
+		// The message finished the orchestration and was delivered again, so the response could not be published or the
+		// message could not be acknowledged. Publish the response again; there is nothing left to run.
+		e.Monitor.Infof("Orchestration %s already finished, publishing its response again", oMessage.OrchestrationID)
+		return e.republishResponse(ctx, orchestration, message)
+	}
+
 	if _, done := orchestration.Completed[oMessage.Activity.ID]; done && !finalDelivery {
 		// The activity already completed and the message was delivered again, for example because enqueueing the next
 		// step failed. Don't run the activity again; continue with the next step instead.
@@ -392,9 +399,11 @@ func (e *NatsActivityExecutor) handleOrchestrationCompletion(
 	orchestration api.Orchestration,
 	revision uint64,
 	message jetstream.Msg) error {
-	// Mark as completed
+	// Mark as completed. The message is recorded as the one that finished the orchestration, so that a redelivery
+	// publishes the response again if publishing it fails below, see finishedBy.
 	_, _, err := UpdateOrchestration(activityContext.Context(), orchestration, revision, e.Client, func(o *api.Orchestration) {
 		o.SetState(api.OrchestrationStateCompleted)
+		o.EngineState.FinishedBy = activityContext.ID()
 	})
 	if err != nil {
 		// Error marking, redeliver the message
@@ -407,19 +416,66 @@ func (e *NatsActivityExecutor) handleOrchestrationCompletion(
 	orchDurationHistogram.Record(activityContext.Context(), float64(time.Since(orchestration.CreatedTimestamp).Milliseconds()),
 		metric.WithAttributes(attribute.String("result", "success")))
 
-	err = e.publishResponse(activityContext, orchestration, "", "")
+	err = e.publishResponse(activityContext.Context(), orchestration, "", "")
 	if err != nil {
-		return err
+		return e.retryResponse(orchestration, message, err)
 	}
 
 	return natsclient.AckMessage(message)
+}
+
+// finishedBy reports whether the message of the given activity put the orchestration into its final state, see
+// api.EngineState.FinishedBy.
+func finishedBy(orchestration api.Orchestration, activityID string) bool {
+	finished := orchestration.State == api.OrchestrationStateCompleted || orchestration.State == api.OrchestrationStateErrored
+	return finished && activityID != "" && orchestration.EngineState.FinishedBy == activityID
+}
+
+// republishResponse publishes the response of a finished orchestration again and acknowledges the message. It handles a
+// redelivery of the message that finished the orchestration: the response is built from the stored state and carries
+// the same message ID as the first one, see ResponseMessageID.
+func (e *NatsActivityExecutor) republishResponse(ctx context.Context, orchestration api.Orchestration, message jetstream.Msg) error {
+	errorDetail, errorCause := "", ""
+	if orchestration.State == api.OrchestrationStateErrored {
+		errorDetail = failureDetail(orchestration.EngineState.FinishedBy, orchestration.ID)
+		errorCause = orchestration.EngineState.Error
+	}
+	if err := e.publishResponse(ctx, orchestration, errorDetail, errorCause); err != nil {
+		return e.retryResponse(orchestration, message, err)
+	}
+	return natsclient.AckMessage(message)
+}
+
+// retryResponse asks for the message that finished an orchestration to be delivered again, because the response could
+// not be published. The redelivery publishes it again, see republishResponse. On the final delivery the message is
+// dropped loudly instead: the outcome is stored with the orchestration, but its initiator is not told.
+func (e *NatsActivityExecutor) retryResponse(orchestration api.Orchestration, message jetstream.Msg, err error) error {
+	err = fmt.Errorf("failed to publish the response of orchestration %s: %w", orchestration.ID, err)
+	if natsclient.IsFinalDelivery(message, natsclient.ActivityMaxDeliver) {
+		e.Monitor.Severef("Giving up on the response of orchestration %s after %d deliveries: %v",
+			orchestration.ID, natsclient.ActivityMaxDeliver, err)
+		if termErr := message.Term(); termErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to TERM message: %w", termErr))
+		}
+		return err
+	}
+	return natsclient.NakError(message, err)
+}
+
+// failureDetail tells the initiator which activity failed. The error itself may quote internal addresses and downstream
+// responses, so it is sent apart as the cause.
+func failureDetail(activityID string, orchestrationID string) string {
+	return fmt.Sprintf("activity %s of orchestration %s failed", activityID, orchestrationID)
 }
 
 // publishResponse reports the outcome of an orchestration to its initiator, on the subject selected by the manifest's
 // reply-to token in the namespace of the orchestration. A non-empty errorDetail reports a failure:
 // errorDetail describes it for the caller and errorCause is the underlying error, for operators. Both are passed in
 // rather than read from the orchestration, because the orchestration may not carry the error if recording it failed.
-func (e *NatsActivityExecutor) publishResponse(activityContext api.ActivityContext, orchestration api.Orchestration, errorDetail string, errorCause string) error {
+//
+// The response is published with the message ID of ResponseMessageID, so that publishing it again does not deliver it
+// twice within the stream's duplicate window.
+func (e *NatsActivityExecutor) publishResponse(ctx context.Context, orchestration api.Orchestration, errorDetail string, errorCause string) error {
 	response := &model.OrchestrationResponse{
 		ID:                    uuid.New().String(),
 		ManifestID:            orchestration.ID,
@@ -435,7 +491,9 @@ func (e *NatsActivityExecutor) publishResponse(activityContext api.ActivityConte
 	if err != nil {
 		return fmt.Errorf("failed to marshal orchestration response: %w", err)
 	}
-	_, err = e.Client.Publish(activityContext.Context(), natsclient.ResponseSubject(orchestration.Namespace, orchestration.ReplyTo), ser)
+	subject := natsclient.ResponseSubject(orchestration.Namespace, orchestration.ReplyTo)
+	messageID := ResponseMessageID(orchestration.Namespace, orchestration.ID, response.Success)
+	_, err = e.Client.Publish(ctx, subject, ser, jetstream.WithMsgID(messageID))
 	return err
 }
 
@@ -484,8 +542,12 @@ func (e *NatsActivityExecutor) handleRetryError(
 	return fmt.Errorf("retriable failure when executing activity %s: %w", orchestration.ID, resultErr)
 }
 
-// handleFatalError handles unrecoverable errors by updating the orchestration state to "Errored" and acknowledging the message.
-// It ensures acknowledgments are sent to avoid message re-delivery, even if the state update fails.
+// handleFatalError handles unrecoverable errors by updating the orchestration state to "Errored", publishing the failure
+// response and acknowledging the message. The message is acknowledged even if the state update fails, to avoid message
+// re-delivery. If the response cannot be published, the message is delivered again. When the errored state was stored,
+// the redelivery publishes the response from it without running the activity again, see finishedBy. When storing the
+// errored state failed as well, the orchestration is still running in the store, so the redelivery runs the activity
+// again.
 // Returns an error with specific details about the fatal failure.
 func (e *NatsActivityExecutor) handleFatalError(
 	activityContext api.ActivityContext,
@@ -512,6 +574,7 @@ func (e *NatsActivityExecutor) handleFatalError(
 		o.SetState(api.OrchestrationStateErrored)
 		o.EngineState.Merge(engineState)
 		o.EngineState.Error = errorCause
+		o.EngineState.FinishedBy = activityContext.ID()
 		orchestration = *o
 	}); err != nil {
 		e.Monitor.Warnf("Failed to mark orchestration %s as fatal: %v", orchestration.ID, err)
@@ -522,12 +585,10 @@ func (e *NatsActivityExecutor) handleFatalError(
 	orchDurationHistogram.Record(activityContext.Context(), float64(time.Since(orchestration.CreatedTimestamp).Milliseconds()),
 		metric.WithAttributes(attribute.String("result", "fatal")))
 
-	// The initiator is told which activity failed; the error itself may quote internal addresses and downstream
-	// responses, so it is sent apart as the cause.
-	errorDetail := fmt.Sprintf("activity %s of orchestration %s failed", activityContext.ID(), orchestration.ID)
-	err := e.publishResponse(activityContext, orchestration, errorDetail, errorCause)
+	errorDetail := failureDetail(activityContext.ID(), orchestration.ID)
+	err := e.publishResponse(activityContext.Context(), orchestration, errorDetail, errorCause)
 	if err != nil {
-		return err
+		return e.retryResponse(orchestration, message, err)
 	}
 
 	if err := message.Ack(); err != nil {

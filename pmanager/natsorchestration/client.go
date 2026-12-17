@@ -70,6 +70,19 @@ func ActivityMessageID(namespace string, orchestrationID string, activityID stri
 	return api.OrchestrationKey(namespace, orchestrationID) + "." + activityID
 }
 
+// ResponseMessageID returns the JetStream message ID of the response that reports the outcome of an orchestration of the
+// namespace. It is the same every time the response is published, so JetStream drops a response that is published again
+// within the stream's duplicate window, for example when the message that finished the orchestration is delivered
+// again. The ID contains a colon, which an orchestration ID cannot contain, so it is never the ID of an activity message,
+// see ActivityMessageID.
+func ResponseMessageID(namespace string, orchestrationID string, success bool) string {
+	outcome := "failure"
+	if success {
+		outcome = "success"
+	}
+	return api.OrchestrationKey(namespace, orchestrationID) + ":response:" + outcome
+}
+
 // ReadOrchestration reads the state of the orchestration of the namespace from the KV store, see api.OrchestrationKey.
 func ReadOrchestration(ctx context.Context, namespace string, orchestrationID string, client natsclient.MsgClient) (api.Orchestration, uint64, error) {
 	oEntry, err := client.Get(ctx, api.OrchestrationKey(namespace, orchestrationID))
