@@ -25,6 +25,7 @@ import (
 	"github.com/eclipse-cfm/cfm/common/query"
 	"github.com/eclipse-cfm/cfm/common/store"
 	"github.com/eclipse-cfm/cfm/common/system"
+	"github.com/eclipse-cfm/cfm/common/types"
 	"github.com/eclipse-cfm/cfm/pmanager/api"
 	"github.com/eclipse-cfm/cfm/pmanager/model/v1alpha1"
 	"go.opentelemetry.io/otel"
@@ -202,6 +203,11 @@ func (h *PMHandler) getOrchestration(w http.ResponseWriter, req *http.Request, i
 	orchestration, err := h.provisionManager.GetOrchestration(req.Context(), namespace, id)
 	if err != nil {
 		h.HandleError(w, err)
+		return
+	}
+	if orchestration == nil {
+		// The provision manager returns nil without an error for an ID that does not exist in the namespace
+		h.HandleError(w, types.ErrNotFound)
 		return
 	}
 

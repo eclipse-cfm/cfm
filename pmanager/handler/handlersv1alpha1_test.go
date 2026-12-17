@@ -113,6 +113,41 @@ func TestOrchestrationData_OnlyForAdmins(t *testing.T) {
 	}
 }
 
+// The provision manager reports an ID that does not exist in the namespace as nil, without an error
+func TestGetOrchestration_UnknownID(t *testing.T) {
+	scopes := map[string][]string{
+		"without the admin scope": {scopePmRead},
+		"with the admin scope":    {scopePmRead, scopePmAdmin},
+	}
+
+	for name, granted := range scopes {
+		t.Run(name, func(t *testing.T) {
+			pm := &fakeProvisionManager{}
+			claims := &cfmauth.Claims{Subject: "client-1", Scopes: granted}
+			router := newClaimsRouter(NewHandler(pm, nil, nil, system.NoopMonitor{}), claims)
+
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/orchestrations/does-not-exist", nil))
+
+			require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+			body := decodeObject(t, w)
+			assert.Equal(t, "Not found", body["message"])
+			assert.EqualValues(t, http.StatusNotFound, body["code"])
+		})
+	}
+}
+
+func TestGetOrchestration_Error(t *testing.T) {
+	pm := &fakeProvisionManager{err: fmt.Errorf("orchestration is gone: %w", types.ErrNotFound)}
+	claims := &cfmauth.Claims{Subject: "client-1", Scopes: []string{scopePmRead}}
+	router := newClaimsRouter(NewHandler(pm, nil, nil, system.NoopMonitor{}), claims)
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/orchestrations/orchestration-1", nil))
+
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
 func TestCreateOrchestration_IDConflict(t *testing.T) {
 	pm := &fakeProvisionManager{err: fmt.Errorf("orchestration exists: %w", types.ErrConflict)}
 	claims := &cfmauth.Claims{Subject: "client-1", Scopes: []string{scopePmWrite}}
