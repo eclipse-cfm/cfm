@@ -137,12 +137,19 @@ func (dt OrchestrationType) String() string {
 	return string(dt)
 }
 
+// MaxQueryLimit is the largest number of entities that one query request returns. It is also the number that applies
+// when the request names no limit.
+const MaxQueryLimit = 10000
+
 // Query is the body of a query request. The limits of the predicate are enforced by query.ParsePredicate; the
 // maxLength tag documents the length limit in the OpenAPI document and has to match query.MaxPredicateLength.
+//
+// Offset and Limit are checked by Validator, so a value out of range is rejected and not corrected. The minimum and
+// maximum tags document the range in the OpenAPI document and have to match the validate tags and MaxQueryLimit.
 type Query struct {
 	Predicate string `json:"predicate" required:"true" maxLength:"4096" description:"A predicate in the CFM query language with at most 32 nested levels of parentheses"`
-	Offset    int64  `json:"offset"`
-	Limit     int64  `json:"limit"`
+	Offset    int64  `json:"offset" validate:"min=0" minimum:"0" description:"The number of matching entities to skip"`
+	Limit     int64  `json:"limit" validate:"min=0,max=10000" minimum:"0" maximum:"10000" description:"The largest number of entities to return. 0 or a missing value means 10000"`
 }
 
 func None() Query {
