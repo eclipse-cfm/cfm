@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/eclipse-cfm/cfm/common/model"
 	"github.com/eclipse-cfm/cfm/common/natsclient"
 	"github.com/eclipse-cfm/cfm/common/natsfixtures"
+	"github.com/eclipse-cfm/cfm/pmanager/natsorchestration"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
@@ -127,10 +129,11 @@ func Test_VerifyLeastPrivilegeNatsUsers_KeyManagementEvents(t *testing.T) {
 
 // Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated verifies that the documented permissions keep the managers
 // and agents of two namespaces that share the Provision Manager apart: neither can publish to the subjects of the other
-// namespace, nor read or write its orchestration state, nor consume its activities, nor read the replies to the requests
-// of another component.
+// namespace, nor read or write its orchestration state, nor consume its activities or responses, nor read the replies to
+// the requests of another component.
 func Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	// the denied requests of the subtests each run into their timeout, which adds up to about the usual test timeout
+	ctx, cancel := context.WithTimeout(context.Background(), 2*testTimeout)
 	defer cancel()
 
 	// An unrestricted admin user stands in for the out-of-band provisioning of the stream and the orchestration state
@@ -213,6 +216,138 @@ func Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated(t *testing.T) {
 		defer cancelConsumer()
 		_, err = natsclient.SetupActivityConsumer(consumerCtx, agentStream, model.DefaultNamespace, "test-activity")
 		assert.Error(t, err)
+	})
+
+	t.Run("a component creates its consumer with its own filter only", func(t *testing.T) {
+		// the denied requests below take their time, so the subtest does not share the deadline of the test
+		subCtx, cancelSub := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelSub()
+
+		const activity = "test-activity"
+		agentConsumer := natsclient.ConsumerName(model.DefaultNamespace, activity)
+		secondAgentConsumer := natsclient.ConsumerName("second", activity)
+		managerConsumer := natsclient.ConsumerName(model.DefaultNamespace, natsclient.CFMOrchestrationResponse)
+		secondManagerConsumer := natsclient.ConsumerName("second", natsclient.CFMOrchestrationResponse)
+
+		streams := map[string]jetstream.Stream{}
+		for _, user := range []string{"tmanager", "pmanager", "test-activity-agent", "second-manager", "second-test-activity-agent"} {
+			userStream, err := connectAs(t, nt.URI, user).Stream(subCtx, streamName)
+			require.NoError(t, err)
+			streams[user] = userStream
+		}
+
+		durable := func(name string, filter string) jetstream.ConsumerConfig {
+			return jetstream.ConsumerConfig{Durable: name, AckPolicy: jetstream.AckExplicitPolicy, FilterSubject: filter}
+		}
+		attempts := []struct {
+			user   string
+			what   string
+			config jetstream.ConsumerConfig
+		}{
+			{"test-activity-agent", "the activities of another namespace",
+				durable(agentConsumer, natsclient.Subject("second", activity))},
+			// no consumer covers this subject, so the work-queue stream does not refuse the filter as overlapping
+			{"test-activity-agent", "an activity type without an agent in another namespace",
+				durable(agentConsumer, natsclient.Subject("second", "other-activity"))},
+			{"test-activity-agent", "every subject of another namespace",
+				durable(agentConsumer, natsclient.CFMSubjectPrefix+".second.>")},
+			{"test-activity-agent", "every subject of the stream",
+				durable(agentConsumer, natsclient.CFMStreamSubjects)},
+			{"test-activity-agent", "the responses of its namespace",
+				durable(agentConsumer, natsclient.ResponseSubject(model.DefaultNamespace, ""))},
+			{"test-activity-agent", "the manifests of its namespace",
+				durable(agentConsumer, natsclient.Subject(model.DefaultNamespace, natsclient.CFMOrchestration))},
+			{"test-activity-agent", "the activities of another namespace with an ephemeral consumer",
+				jetstream.ConsumerConfig{Name: agentConsumer, AckPolicy: jetstream.AckExplicitPolicy, FilterSubject: natsclient.Subject("second", "other-activity")}},
+			{"test-activity-agent", "several filter subjects",
+				jetstream.ConsumerConfig{Durable: agentConsumer, AckPolicy: jetstream.AckExplicitPolicy,
+					FilterSubjects: []string{natsclient.Subject(model.DefaultNamespace, activity), natsclient.Subject("second", "other-activity")}}},
+			{"test-activity-agent", "no filter subject",
+				jetstream.ConsumerConfig{Durable: agentConsumer, AckPolicy: jetstream.AckExplicitPolicy}},
+			{"second-test-activity-agent", "the activities of the default namespace",
+				durable(secondAgentConsumer, natsclient.Subject(model.DefaultNamespace, "other-activity"))},
+			{"tmanager", "the responses of another namespace",
+				durable(managerConsumer, natsclient.ResponseSubject("second", ""))},
+			{"tmanager", "every subject of another namespace",
+				durable(managerConsumer, natsclient.CFMSubjectPrefix+".second.>")},
+			{"tmanager", "the activities of its namespace",
+				durable(managerConsumer, natsclient.Subject(model.DefaultNamespace, "other-activity"))},
+			{"second-manager", "the responses of the default namespace",
+				durable(secondManagerConsumer, natsclient.ResponseSubject(model.DefaultNamespace, ""))},
+			{"pmanager", "the activities of a namespace",
+				durable(natsclient.CFMOrchestrationConsumer, natsclient.Subject(model.DefaultNamespace, "other-activity"))},
+		}
+
+		// attemptAll sends every request and checks that the server did not carry out any of them
+		attemptAll := func(t *testing.T) {
+			t.Helper()
+			errs := make([]error, len(attempts))
+			var wg sync.WaitGroup
+			for i, attempt := range attempts {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					attemptCtx, cancelAttempt := context.WithTimeout(subCtx, 2*time.Second)
+					defer cancelAttempt()
+					_, errs[i] = streams[attempt.user].CreateOrUpdateConsumer(attemptCtx, attempt.config)
+				}()
+			}
+			wg.Wait()
+			for i, attempt := range attempts {
+				// The server does not answer a request that the permissions deny. An answer of the JetStream API, even
+				// an error such as an overlapping filter, means that the request was permitted.
+				var apiErr *jetstream.APIError
+				assert.Error(t, errs[i], "%s should not consume %s", attempt.user, attempt.what)
+				assert.False(t, errors.As(errs[i], &apiErr), "%s was permitted to ask for %s: %v", attempt.user, attempt.what, errs[i])
+			}
+		}
+
+		// Before the components have created their consumers: a request would create the consumer
+		attemptAll(t)
+		for _, name := range []string{agentConsumer, managerConsumer, secondManagerConsumer, natsclient.CFMOrchestrationConsumer} {
+			_, err := stream.Consumer(subCtx, name)
+			assert.ErrorIs(t, err, jetstream.ErrConsumerNotFound, "consumer %s should not exist", name)
+		}
+
+		// Every component creates its consumers as it does on start, and again as it does on a restart
+		provisionManager, err := natsclient.NewNatsClient(natsclient.ClientConfig{
+			URL:         nt.URI,
+			Bucket:      cfmBucket,
+			Auth:        natsclient.UserInfoAuth{Username: "pmanager", Password: "pmanager-secret"},
+			InboxPrefix: inboxPrefix("pmanager"),
+		})
+		require.NoError(t, err)
+		t.Cleanup(provisionManager.Close)
+		for range 2 {
+			_, err = natsclient.SetupNamespaceConsumer(subCtx, streams["tmanager"], model.DefaultNamespace, natsclient.CFMOrchestrationResponse)
+			require.NoError(t, err)
+			_, err = natsclient.SetupNamespaceConsumer(subCtx, streams["second-manager"], "second", natsclient.CFMOrchestrationResponse)
+			require.NoError(t, err)
+			_, err = natsclient.SetupActivityConsumer(subCtx, streams["test-activity-agent"], model.DefaultNamespace, activity)
+			require.NoError(t, err)
+			_, err = natsclient.SetupActivityConsumer(subCtx, streams["second-test-activity-agent"], "second", activity)
+			require.NoError(t, err)
+			_, err = natsclient.SetupOrchestrationConsumer(subCtx, streams["pmanager"])
+			require.NoError(t, err)
+			_, err = natsorchestration.SetupIndexWatcherConsumer(subCtx, provisionManager, cfmBucket)
+			require.NoError(t, err)
+		}
+
+		// Now that the consumers exist: a request would change their filter
+		attemptAll(t)
+		filters := map[string]string{
+			agentConsumer:                       natsclient.Subject(model.DefaultNamespace, activity),
+			secondAgentConsumer:                 natsclient.Subject("second", activity),
+			managerConsumer:                     natsclient.ResponseSubject(model.DefaultNamespace, ""),
+			secondManagerConsumer:               natsclient.ResponseSubject("second", ""),
+			natsclient.CFMOrchestrationConsumer: natsclient.CFMOrchestrationSubjects,
+		}
+		for name, filter := range filters {
+			consumer, err := stream.Consumer(subCtx, name)
+			require.NoError(t, err, "consumer %s should exist", name)
+			assert.Equal(t, filter, consumer.CachedInfo().Config.FilterSubject, "filter of consumer %s", name)
+			assert.Empty(t, consumer.CachedInfo().Config.FilterSubjects, "filters of consumer %s", name)
+		}
 	})
 
 	// subscribe returns the permission error of the server, or nil when the user may subscribe to the subject

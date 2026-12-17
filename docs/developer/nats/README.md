@@ -212,13 +212,46 @@ Adapting the file to a deployment:
 - Add one manager user per namespace, and one orchestration agent user per namespace and activity type, replacing
   `second` and `test-activity` in their subjects. The durable consumer name is `<namespace>~<activity-type>` with `.`
   replaced by `-` in the activity type, and the durable consumer of a manager's responses is
-  `<namespace>~cfm-orchestration-response`. An agent reads its namespace from the configuration key `namespace`.
+  `<namespace>~cfm-orchestration-response`. An agent reads its namespace from the configuration key `namespace`. The
+  permission to create a consumer also names its filter subject, see
+  [Pin the filter subject of each consumer](#pin-the-filter-subject-of-each-consumer).
 - Add one lifecycle agent user per agent. Its durable consumer name is the lower-cased agent name with spaces, `.`, `/`,
   `*` and `>` replaced by `-`. Grant `$JS.API.STREAM.UPDATE.<events-stream>` only if the agent is configured to create
   the event stream itself.
 - If the orchestration stream and the KV bucket are provisioned out of band (section 4), remove
   `$JS.API.STREAM.CREATE.<stream>` and `$JS.API.STREAM.CREATE.KV_<bucket>` from all users. Components only call them
   when the stream or bucket does not exist.
+
+### Pin the filter subject of each consumer
+
+A component creates its consumer with a request to the subject
+`$JS.API.CONSUMER.CREATE.<stream>.<consumer>.<filter subject>`. The name of the consumer alone does not say which
+messages it receives. A permission that ends in `<consumer>.>` lets the user choose the filter, so the agent of one
+namespace could create its own consumer with a filter on the subjects of another namespace and take its messages.
+
+The permissions therefore name the whole request subject:
+
+```
+"$JS.API.CONSUMER.CREATE.cfm-stream.default~test-activity.event.default.test-activity"
+```
+
+| Consumer                                       | Created by                     | Filter subject                                 |
+|------------------------------------------------|--------------------------------|------------------------------------------------|
+| `<namespace>~<activity-type>`                  | Agent for the type             | `event.<namespace>.<activity-type>`            |
+| `<namespace>~cfm-orchestration-response`       | The manager of the namespace   | `event.<namespace>.cfm-orchestration-response` |
+| `<namespace>~<replyTo>`                        | A manager that sets `replyTo`  | `event.<namespace>.<replyTo>`                  |
+| `~cfm-orchestration`                           | PM                             | `event.*.cfm-orchestration`                    |
+| `pmanager-index-watcher` (on `KV_<bucket>`)    | PM                             | `$KV.<bucket>.>`                               |
+
+- In the consumer name and in the filter subject, `.` in the activity type is replaced by `-`.
+- The filter of the PM contains wildcards. They are part of the request subject as they are, so the permission repeats
+  them.
+- A request without a filter, or with several filter subjects, goes to `$JS.API.CONSUMER.CREATE.<stream>.<consumer>`,
+  which these permissions do not allow. The consumer of a lifecycle agent has several filter subjects, so its
+  permission names the consumer only, and the agent can read every subject of the event stream.
+
+The end-to-end test `Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated` checks that every component can create
+its consumer, and that none can create or change it with the filter of another namespace or of another component.
 
 ### Give each component its own inbox
 
