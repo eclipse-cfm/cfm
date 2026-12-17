@@ -683,7 +683,9 @@
             "format": "int64"
           },
           "predicate": {
-            "type": "string"
+            "description": "A predicate in the CFM query language with at most 32 nested levels of parentheses",
+            "type": "string",
+            "maxLength": 4096
           }
         }
       },

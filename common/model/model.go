@@ -137,8 +137,10 @@ func (dt OrchestrationType) String() string {
 	return string(dt)
 }
 
+// Query is the body of a query request. The limits of the predicate are enforced by query.ParsePredicate; the
+// maxLength tag documents the length limit in the OpenAPI document and has to match query.MaxPredicateLength.
 type Query struct {
-	Predicate string `json:"predicate" required:"true"`
+	Predicate string `json:"predicate" required:"true" maxLength:"4096" description:"A predicate in the CFM query language with at most 32 nested levels of parentheses"`
 	Offset    int64  `json:"offset"`
 	Limit     int64  `json:"limit"`
 }
