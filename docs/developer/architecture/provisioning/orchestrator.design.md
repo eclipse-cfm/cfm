@@ -242,6 +242,13 @@ The `properties` are the output values the activities set. A failed orchestratio
 `errorDetail` for the caller and an `errorCause` for operators. The response of a compensating orchestration names the
 orchestration it compensated in `compensatedManifestId`.
 
+The response is delivered at least once. It is published after the final state of the orchestration is stored. If
+publishing it fails, the activity message that finished the orchestration is delivered again and the response is
+published again, without running the activity a second time. Every publish of the response of an orchestration carries
+the same message ID (`Nats-Msg-Id`), so JetStream drops a repeated response within the duplicate window of the stream,
+which is two minutes by default. After that window an initiator can receive the response a second time, with another
+`id`, so it should apply a response by its `manifestId` and tolerate a repeat.
+
 ## Activity Executors
 
 When an orchestration is executed, the Orchestrator reliably enqueues activity messages which will be

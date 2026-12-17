@@ -95,6 +95,10 @@ type EngineState struct {
 	Retries map[string]int `json:"retries,omitempty"`
 	// Error is the error that put the orchestration into the errored state.
 	Error string `json:"error,omitempty"`
+	// FinishedBy is the ID of the activity whose message put the orchestration into its final state, completed or
+	// errored. That message also publishes the orchestration response, so when it is delivered again the response is
+	// published again instead of running the activity.
+	FinishedBy string `json:"finishedBy,omitempty"`
 }
 
 // Merge copies the bookkeeping in from onto s. Attempts and Retries are merged per activity so that counts recorded for

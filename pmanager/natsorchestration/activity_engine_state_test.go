@@ -127,7 +127,7 @@ func runEngineStateTestWith(t *testing.T, processor api.ActivityProcessor, engin
 			written = append(written, o)
 			return revision + 1, nil
 		})
-	mockClient.EXPECT().Publish(mock.Anything, mock.Anything, mock.Anything).Return(&jetstream.PubAck{}, nil).Maybe()
+	mockClient.EXPECT().Publish(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(&jetstream.PubAck{}, nil).Maybe()
 
 	executor := &NatsActivityExecutor{
 		Client:            mockClient,
