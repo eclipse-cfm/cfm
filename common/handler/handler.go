@@ -36,6 +36,9 @@ import (
 
 const contentType = "application/json"
 
+// MaxPayloadSize is the largest request body in bytes that ReadPayload accepts.
+const MaxPayloadSize = 1 << 20
+
 // ErrorResponse represents a generic JSON error response
 type ErrorResponse struct {
 	Error   string `json:"error"`
@@ -80,10 +83,16 @@ func (h HttpHandler) InvalidMethod(w http.ResponseWriter, req *http.Request, exp
 	return false
 }
 
+// ReadPayload decodes the JSON request body into payload and validates it. It writes the error response and returns
+// false if the body is larger than MaxPayloadSize, is not valid JSON or fails validation.
 func (h HttpHandler) ReadPayload(w http.ResponseWriter, req *http.Request, payload any) bool {
-	// Read the request body
-	body, err := io.ReadAll(req.Body)
+	// Read the request body, which stops at the size limit
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, MaxPayloadSize))
 	if err != nil {
+		if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			h.WriteError(w, fmt.Sprintf("Request body is larger than %d bytes", tooLarge.Limit), http.StatusRequestEntityTooLarge)
+			return false
+		}
 		h.WriteError(w, "Failed to read request body", http.StatusBadRequest)
 		return false
 	}
@@ -308,23 +317,25 @@ func QueryEntities[T any](
 		return
 	}
 
+	// The body is read and the predicate parsed before the transaction starts, so that a request that is rejected, or
+	// a predicate that takes long to parse, does not hold a database connection.
+	var queryMessage model.Query
+	if !h.ReadPayload(w, req, &queryMessage) {
+		return
+	}
+	offset := queryMessage.Offset
+	limit := queryMessage.Limit
+	if limit == 0 || limit > 10000 {
+		limit = 10000
+	}
+
+	predicate, err := query.ParsePredicate(queryMessage.Predicate)
+	if err != nil {
+		h.WriteError(w, fmt.Sprintf("Client error: %v", err), http.StatusBadRequest)
+		return
+	}
+
 	txContext.Execute(req.Context(), func(ctx context.Context) error {
-		var queryMessage model.Query
-		if !h.ReadPayload(w, req, &queryMessage) {
-			return nil
-		}
-		offset := queryMessage.Offset
-		limit := queryMessage.Limit
-		if limit == 0 || limit > 10000 {
-			limit = 10000
-		}
-
-		predicate, err := query.ParsePredicate(queryMessage.Predicate)
-		if err != nil {
-			h.WriteError(w, fmt.Sprintf("Client error: %v", err), http.StatusBadRequest)
-			return nil
-		}
-
 		totalCount, err := countFn(ctx, predicate)
 		if err != nil {
 			h.HandleError(w, err)

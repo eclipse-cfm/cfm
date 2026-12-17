@@ -14,6 +14,7 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -75,4 +76,53 @@ func TestReadPayload_InvalidJSONMessages(t *testing.T) {
 			assert.NotContains(t, response.Message, "Go struct")
 		})
 	}
+}
+
+func TestReadPayload_BodySizeLimit(t *testing.T) {
+	// bodyOfSize returns a valid JSON document with exactly the given number of bytes
+	bodyOfSize := func(size int) string {
+		const prefix, suffix = `{"name": "`, `"}`
+		return prefix + strings.Repeat("a", size-len(prefix)-len(suffix)) + suffix
+	}
+	handler := HttpHandler{Monitor: system.NoopMonitor{}}
+
+	t.Run("a body at the limit is read", func(t *testing.T) {
+		body := bodyOfSize(MaxPayloadSize)
+		require.Len(t, body, MaxPayloadSize)
+		w := newMockResponseWriter()
+		req, err := http.NewRequest(http.MethodPost, "/test", strings.NewReader(body))
+		require.NoError(t, err)
+
+		var payload payloadTestDto
+		assert.True(t, handler.ReadPayload(w, req, &payload))
+		assert.Len(t, payload.Name, MaxPayloadSize-len(`{"name": ""}`))
+	})
+
+	t.Run("a body over the limit is rejected", func(t *testing.T) {
+		w := newMockResponseWriter()
+		req, err := http.NewRequest(http.MethodPost, "/test", strings.NewReader(bodyOfSize(MaxPayloadSize+1)))
+		require.NoError(t, err)
+
+		var payload payloadTestDto
+		assert.False(t, handler.ReadPayload(w, req, &payload))
+		assert.Equal(t, http.StatusRequestEntityTooLarge, w.statusCode)
+		assert.Empty(t, payload.Name)
+
+		var response ErrorResponse
+		require.NoError(t, json.Unmarshal(w.body.Bytes(), &response))
+		assert.Equal(t, "Request body is larger than 1048576 bytes", response.Message)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, response.Code)
+	})
+
+	t.Run("a body without a declared length is cut off at the limit", func(t *testing.T) {
+		w := newMockResponseWriter()
+		// The reader hides the length of the body, as a chunked request does
+		req, err := http.NewRequest(http.MethodPost, "/test", io.MultiReader(strings.NewReader(bodyOfSize(4*MaxPayloadSize))))
+		require.NoError(t, err)
+		require.Equal(t, int64(0), req.ContentLength)
+
+		var payload payloadTestDto
+		assert.False(t, handler.ReadPayload(w, req, &payload))
+		assert.Equal(t, http.StatusRequestEntityTooLarge, w.statusCode)
+	})
 }

@@ -22,19 +22,16 @@ import (
 
 // ParsePredicate parses a predicate string according to the grammar defined in Query.g4.
 // This function builds the predicate structure based on the ANTLR parse tree.
+// The input usually comes from a caller of the API, so a predicate with more than MaxPredicateLength characters or
+// more than MaxPredicateDepth levels of parentheses is rejected before it is parsed.
+// Parsing stops at the first error. A character outside the grammar and an unclosed string value are errors as well.
 // NOTE if the ANTLR grammar changes, the visiting logic in predicateBuilder will need to be updated.
 func ParsePredicate(input string) (Predicate, error) {
-	is := antlr.NewInputStream(input)
-	lexer := NewQueryLexer(is)
-	stream := antlr.NewCommonTokenStream(lexer, 0)
-	parser := NewQueryParser(stream)
+	if err := checkLimits(input); err != nil {
+		return nil, err
+	}
 
-	parser.RemoveErrorListeners()
-	errorListener := NewQueryErrorListener()
-	parser.AddErrorListener(errorListener)
-
-	tree := parser.Predicate()
-
+	tree, errorListener := parseTree(input)
 	if errorListener.HasError() {
 		return nil, fmt.Errorf("parse error: %s", errorListener.GetError())
 	}
@@ -44,6 +41,42 @@ func ParsePredicate(input string) (Predicate, error) {
 	walker.Walk(builder, tree)
 
 	return builder.GetPredicate()
+}
+
+// parseTree returns the parse tree of input and the listener that recorded the errors. The tree is nil if there are any.
+//
+// The whole input is split into tokens first, because the lexer drops the text it does not recognize: the parser would
+// work on a different input than the one that checkLimits has seen. All lexical errors are recorded, but only the first
+// syntax error.
+func parseTree(input string) (antlr.ParseTree, *QueryErrorListener) {
+	errorListener := NewQueryErrorListener()
+
+	lexer := NewQueryLexer(antlr.NewInputStream(input))
+	lexer.RemoveErrorListeners()
+	lexer.AddErrorListener(errorListener)
+	stream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
+	stream.Fill()
+	if errorListener.HasError() {
+		return nil, errorListener
+	}
+
+	parser := NewQueryParser(stream)
+	parser.RemoveErrorListeners()
+	parser.AddErrorListener(&stopAtFirstErrorListener{QueryErrorListener: errorListener})
+	return parseUntilError(parser), errorListener
+}
+
+// parseUntilError runs the parser and returns nil if a stopAtFirstErrorListener ended it.
+func parseUntilError(parser *QueryParser) (tree antlr.ParseTree) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, stopped := r.(stopParsing); !stopped {
+				panic(r)
+			}
+			tree = nil
+		}
+	}()
+	return parser.Predicate()
 }
 
 // predicateBuilder embeds BaseQueryListener and builds Predicate objects from parse trees
@@ -368,4 +401,20 @@ func (el *QueryErrorListener) GetError() string {
 // GetAllErrors returns all error messages
 func (el *QueryErrorListener) GetAllErrors() []string {
 	return el.errors
+}
+
+// stopParsing is the value that stopAtFirstErrorListener panics with.
+type stopParsing struct{}
+
+// stopAtFirstErrorListener records the first syntax error and then ends the parser with a panic, which parseUntilError
+// recovers. ANTLR would otherwise repair the input and go on: it skips the closing parentheses of "()()()", for example,
+// and recurses once for every opening one. It must not be added to a lexer, which has its own recovery.
+type stopAtFirstErrorListener struct {
+	*QueryErrorListener
+}
+
+// SyntaxError records the error and stops the parser
+func (l *stopAtFirstErrorListener) SyntaxError(recognizer antlr.Recognizer, offendingSymbol any, line, column int, msg string, e antlr.RecognitionException) {
+	l.QueryErrorListener.SyntaxError(recognizer, offendingSymbol, line, column, msg, e)
+	panic(stopParsing{})
 }

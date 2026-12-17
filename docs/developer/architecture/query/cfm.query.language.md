@@ -73,6 +73,27 @@ Combine multiple conditions using logical operators:
 
 `(status = 'active' OR status = 'pending') AND priority > 5`
 
+### Limits
+
+A query string is checked before it is parsed, because the query endpoints take it from the caller:
+
+| Limit                                 | Value           | Constant                   |
+|---------------------------------------|-----------------|----------------------------|
+| Length of the predicate               | 4096 characters | `query.MaxPredicateLength` |
+| Nesting depth of parentheses          | 32 levels       | `query.MaxPredicateDepth`  |
+| Size of the request body (all bodies) | 1 MiB           | `handler.MaxPayloadSize`   |
+
+A predicate over a limit is rejected with `400 Bad Request`, and a request body over the limit with
+`413 Request Entity Too Large`. The parentheses of an `IN` list count as one level, and parentheses inside a string
+value do not count. The limits exist because the cost of parsing grows quickly with the nesting depth: without them a
+single small request could keep a CPU core busy for minutes.
+
+Parsing stops at the first error, so the error message names one problem at a time. A character outside the grammar and
+an unclosed string value are errors, they are not skipped.
+
+The query endpoints parse the predicate before they start the database transaction, so a rejected request does not
+take a connection from the pool.
+
 ### Example Queries
 
 Simple equality:
