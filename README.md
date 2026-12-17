@@ -107,6 +107,7 @@ orchestrations, also in a namespace.
 | [Compensation and reconciliation](docs/developer/compensation.md)                | Rolling back failed orchestrations and retrying activities   |
 | [The CFM Query Language](docs/developer/architecture/query/cfm.query.language.md) | Predicates for queries of the API and the stores            |
 | [Securing the NATS control plane](docs/developer/nats/README.md)                 | Authentication, TLS and least-privilege permissions on NATS  |
+| [The HTTP server](docs/developer/http-server.md)                                 | Timeouts, limits and TLS of the REST API and health endpoints |
 | [Running CFM on Postgres](docs/developer/postgres/README.md)                     | Connection pool and schema                                   |
 | [Decision records](docs/developer/decision_records/README.md)                    | Architectural decisions                                      |
 | [OpenAPI](pmanager/docs/openapi.json)                                            | The REST API of the Provision Manager                        |
