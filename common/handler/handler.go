@@ -323,10 +323,12 @@ func QueryEntities[T any](
 	if !h.ReadPayload(w, req, &queryMessage) {
 		return
 	}
+	// ReadPayload has validated the range of offset and limit, so only the default is left to apply. A request without
+	// a limit must not return an unbounded number of entities.
 	offset := queryMessage.Offset
 	limit := queryMessage.Limit
-	if limit == 0 || limit > 10000 {
-		limit = 10000
+	if limit == 0 {
+		limit = model.MaxQueryLimit
 	}
 
 	predicate, err := query.ParsePredicate(queryMessage.Predicate)

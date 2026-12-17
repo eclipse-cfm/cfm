@@ -91,6 +91,20 @@ single small request could keep a CPU core busy for minutes.
 Parsing stops at the first error, so the error message names one problem at a time. A character outside the grammar and
 an unclosed string value are errors, they are not skipped.
 
+### Paging
+
+The body of a query request can carry `offset` and `limit` next to the predicate:
+
+| Field    | Range      | Meaning                                                                    |
+|----------|------------|----------------------------------------------------------------------------|
+| `offset` | 0 or more  | The number of matching entities to skip. A missing value means 0           |
+| `limit`  | 0 to 10000 | The largest number of entities to return. 0 or a missing value means 10000 |
+
+A value outside its range is rejected with `400 Bad Request`, it is not corrected. This includes a `limit` above
+10000 (`model.MaxQueryLimit`), so one request never returns more than that number of entities. The `X-Total-Count`
+header of the response carries the number of all matching entities, and the `Link` header the offsets of the
+neighbouring pages. To read another page, the caller sends the request again with that offset in the body.
+
 The query endpoints parse the predicate before they start the database transaction, so a rejected request does not
 take a connection from the pool.
 

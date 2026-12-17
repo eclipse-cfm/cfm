@@ -675,12 +675,17 @@
         ],
         "properties": {
           "limit": {
+            "description": "The largest number of entities to return. 0 or a missing value means 10000",
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "maximum": 10000,
+            "minimum": 0
           },
           "offset": {
+            "description": "The number of matching entities to skip",
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "minimum": 0
           },
           "predicate": {
             "description": "A predicate in the CFM query language with at most 32 nested levels of parentheses",

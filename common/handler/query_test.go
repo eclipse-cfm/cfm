@@ -103,6 +103,50 @@ func TestQueryEntities_ReturnsMatches(t *testing.T) {
 	assert.Equal(t, []queryTestEntity{{Name: "one"}}, entities)
 }
 
+func TestQueryEntities_AppliesPagination(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		expected store.PaginationOptions
+	}{
+		{
+			name:     "no offset and no limit",
+			body:     `{"predicate": "true"}`,
+			expected: store.PaginationOptions{Offset: 0, Limit: model.MaxQueryLimit},
+		},
+		{
+			name:     "limit of zero means the default",
+			body:     `{"predicate": "true", "limit": 0}`,
+			expected: store.PaginationOptions{Offset: 0, Limit: model.MaxQueryLimit},
+		},
+		{
+			name:     "smallest limit",
+			body:     `{"predicate": "true", "limit": 1}`,
+			expected: store.PaginationOptions{Offset: 0, Limit: 1},
+		},
+		{
+			name:     "largest limit",
+			body:     `{"predicate": "true", "limit": 10000}`,
+			expected: store.PaginationOptions{Offset: 0, Limit: model.MaxQueryLimit},
+		},
+		{
+			name:     "offset without limit",
+			body:     `{"predicate": "true", "offset": 7}`,
+			expected: store.PaginationOptions{Offset: 7, Limit: model.MaxQueryLimit},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result := runQuery(tc.body)
+
+			require.Equal(t, http.StatusOK, result.response.Code, result.response.Body.String())
+			assert.Equal(t, 1, result.transactions)
+			assert.Equal(t, tc.expected, result.pagination)
+		})
+	}
+}
+
 func TestQueryEntities_AcceptsPredicateAtTheLimits(t *testing.T) {
 	const prefix, suffix = "name = '", "'"
 	predicates := map[string]string{
@@ -154,6 +198,36 @@ func TestQueryEntities_RejectsRequestBeforeTheTransaction(t *testing.T) {
 			message: "Client error: parse error",
 		},
 		{
+			name:    "negative limit",
+			body:    `{"predicate": "true", "limit": -1}`,
+			status:  http.StatusBadRequest,
+			message: "Invalid payload: field 'limit' failed the 'min=0' check",
+		},
+		{
+			name:    "limit over the maximum",
+			body:    `{"predicate": "true", "limit": 10001}`,
+			status:  http.StatusBadRequest,
+			message: "Invalid payload: field 'limit' failed the 'max=10000' check",
+		},
+		{
+			name:    "negative offset",
+			body:    `{"predicate": "true", "offset": -1}`,
+			status:  http.StatusBadRequest,
+			message: "Invalid payload: field 'offset' failed the 'min=0' check",
+		},
+		{
+			name:    "negative offset with a limit",
+			body:    `{"predicate": "true", "offset": -5, "limit": 10}`,
+			status:  http.StatusBadRequest,
+			message: "Invalid payload: field 'offset' failed the 'min=0' check",
+		},
+		{
+			name:    "limit is not an integer",
+			body:    `{"predicate": "true", "limit": 1.5}`,
+			status:  http.StatusBadRequest,
+			message: "Invalid JSON",
+		},
+		{
 			name:    "invalid JSON",
 			body:    `{"predicate": `,
 			status:  http.StatusBadRequest,
@@ -190,4 +264,22 @@ func TestQueryPredicate_DocumentedLengthMatchesTheLimit(t *testing.T) {
 
 	assert.Equal(t, strconv.Itoa(query.MaxPredicateLength), field.Tag.Get("maxLength"))
 	assert.Contains(t, field.Tag.Get("description"), strconv.Itoa(query.MaxPredicateDepth)+" nested levels")
+}
+
+// The OpenAPI document takes the range of offset and limit from the struct tags, which cannot refer to the constant
+func TestQueryPagination_DocumentedRangeMatchesTheLimit(t *testing.T) {
+	limit, ok := reflect.TypeOf(model.Query{}).FieldByName("Limit")
+	require.True(t, ok)
+	maximum := strconv.Itoa(model.MaxQueryLimit)
+
+	assert.Equal(t, "min=0,max="+maximum, limit.Tag.Get("validate"))
+	assert.Equal(t, "0", limit.Tag.Get("minimum"))
+	assert.Equal(t, maximum, limit.Tag.Get("maximum"))
+	assert.Contains(t, limit.Tag.Get("description"), "means "+maximum)
+
+	offset, ok := reflect.TypeOf(model.Query{}).FieldByName("Offset")
+	require.True(t, ok)
+
+	assert.Equal(t, "min=0", offset.Tag.Get("validate"))
+	assert.Equal(t, "0", offset.Tag.Get("minimum"))
 }
