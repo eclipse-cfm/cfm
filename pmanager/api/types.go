@@ -101,6 +101,15 @@ type EngineState struct {
 	FinishedBy string `json:"finishedBy,omitempty"`
 }
 
+// FailureDetail describes the failure of an orchestration for callers that must not see EngineState.Error, which may quote
+// internal addresses and downstream responses. activityID is the activity that failed, or empty if it is not known.
+func FailureDetail(activityID string, orchestrationID string) string {
+	if activityID == "" {
+		return fmt.Sprintf("orchestration %s failed", orchestrationID)
+	}
+	return fmt.Sprintf("activity %s of orchestration %s failed", activityID, orchestrationID)
+}
+
 // Merge copies the bookkeeping in from onto s. Attempts and Retries are merged per activity so that counts recorded for
 // other activities in s are kept. TraceContext is last-writer-wins.
 func (s *EngineState) Merge(from EngineState) {

@@ -215,12 +215,16 @@ func (h *PMHandler) getOrchestration(w http.ResponseWriter, req *http.Request, i
 }
 
 // toOrchestrationResponse converts an orchestration to its API representation. Its processing and output data carry
-// the caller's payload and the values activities produced, so they are only returned to callers with the admin scope.
+// the caller's payload and the values activities produced, and its error may quote internal addresses and downstream
+// responses, so they are only returned to callers with the admin scope. Other callers get a neutral error.
 func (h *PMHandler) toOrchestrationResponse(req *http.Request, orchestration *api.Orchestration) v1alpha1.Orchestration {
 	response := v1alpha1.ToOrchestration(orchestration)
 	if !canSeeOrchestrationData(req) {
 		response.ProcessingData = map[string]any{}
 		response.OutputData = map[string]any{}
+		if response.Error != "" {
+			response.Error = api.FailureDetail(orchestration.EngineState.FinishedBy, orchestration.ID)
+		}
 	}
 	return response
 }

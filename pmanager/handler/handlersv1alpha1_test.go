@@ -113,6 +113,67 @@ func TestOrchestrationData_OnlyForAdmins(t *testing.T) {
 	}
 }
 
+func TestOrchestrationError_OnlyForAdmins(t *testing.T) {
+	const storedError = "Post \"http://vault.internal:8200/v1/secret\": 500 downstream-body"
+
+	requests := map[string]func() *http.Request{
+		"get": func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "/orchestrations/orchestration-1", nil)
+		},
+		"create": createOrchestrationRequest,
+	}
+	admin := []string{scopePmRead, scopePmWrite, scopePmAdmin}
+	noAdmin := []string{scopePmRead, scopePmWrite}
+
+	tests := []struct {
+		name       string
+		scopes     []string
+		state      api.OrchestrationState
+		error      string
+		finishedBy string
+		expected   any
+	}{
+		{name: "without the admin scope", scopes: noAdmin, state: api.OrchestrationStateErrored, error: storedError, finishedBy: "A1",
+			expected: "activity A1 of orchestration orchestration-1 failed"},
+		{name: "without the admin scope, failed activity not recorded", scopes: noAdmin, state: api.OrchestrationStateErrored, error: storedError,
+			expected: "orchestration orchestration-1 failed"},
+		{name: "without the admin scope, not failed", scopes: noAdmin, state: api.OrchestrationStateCompleted, finishedBy: "A1"},
+		{name: "with the admin scope of another namespace", scopes: append([]string{namespaceScope("second", permissionAdmin)}, noAdmin...),
+			state: api.OrchestrationStateErrored, error: storedError, finishedBy: "A1",
+			expected: "activity A1 of orchestration orchestration-1 failed"},
+		{name: "with the admin scope", scopes: admin, state: api.OrchestrationStateErrored, error: storedError, finishedBy: "A1",
+			expected: storedError},
+		{name: "with the admin scope, not failed", scopes: admin, state: api.OrchestrationStateCompleted, finishedBy: "A1"},
+	}
+
+	for requestName, newRequest := range requests {
+		for _, tt := range tests {
+			t.Run(requestName+" "+tt.name, func(t *testing.T) {
+				orchestration := newTestOrchestration()
+				orchestration.State = tt.state
+				orchestration.EngineState = api.EngineState{Error: tt.error, FinishedBy: tt.finishedBy}
+				pm := &fakeProvisionManager{orchestration: orchestration}
+				router := newClaimsRouter(NewHandler(pm, nil, nil, system.NoopMonitor{}), &cfmauth.Claims{Subject: "client-1", Scopes: tt.scopes})
+
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, newRequest())
+
+				require.Less(t, w.Code, 300, w.Body.String())
+				body := decodeObject(t, w)
+				if tt.expected == nil {
+					assert.NotContains(t, body, "error")
+				} else {
+					assert.Equal(t, tt.expected, body["error"])
+				}
+				if tt.expected != storedError {
+					assert.NotContains(t, w.Body.String(), "vault.internal")
+					assert.NotContains(t, w.Body.String(), "downstream-body")
+				}
+			})
+		}
+	}
+}
+
 // The provision manager reports an ID that does not exist in the namespace as nil, without an error
 func TestGetOrchestration_UnknownID(t *testing.T) {
 	scopes := map[string][]string{
