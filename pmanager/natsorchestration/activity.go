@@ -437,7 +437,7 @@ func finishedBy(orchestration api.Orchestration, activityID string) bool {
 func (e *NatsActivityExecutor) republishResponse(ctx context.Context, orchestration api.Orchestration, message jetstream.Msg) error {
 	errorDetail, errorCause := "", ""
 	if orchestration.State == api.OrchestrationStateErrored {
-		errorDetail = failureDetail(orchestration.EngineState.FinishedBy, orchestration.ID)
+		errorDetail = api.FailureDetail(orchestration.EngineState.FinishedBy, orchestration.ID)
 		errorCause = orchestration.EngineState.Error
 	}
 	if err := e.publishResponse(ctx, orchestration, errorDetail, errorCause); err != nil {
@@ -460,12 +460,6 @@ func (e *NatsActivityExecutor) retryResponse(orchestration api.Orchestration, me
 		return err
 	}
 	return natsclient.NakError(message, err)
-}
-
-// failureDetail tells the initiator which activity failed. The error itself may quote internal addresses and downstream
-// responses, so it is sent apart as the cause.
-func failureDetail(activityID string, orchestrationID string) string {
-	return fmt.Sprintf("activity %s of orchestration %s failed", activityID, orchestrationID)
 }
 
 // publishResponse reports the outcome of an orchestration to its initiator, on the subject selected by the manifest's
@@ -585,7 +579,7 @@ func (e *NatsActivityExecutor) handleFatalError(
 	orchDurationHistogram.Record(activityContext.Context(), float64(time.Since(orchestration.CreatedTimestamp).Milliseconds()),
 		metric.WithAttributes(attribute.String("result", "fatal")))
 
-	errorDetail := failureDetail(activityContext.ID(), orchestration.ID)
+	errorDetail := api.FailureDetail(activityContext.ID(), orchestration.ID)
 	err := e.publishResponse(activityContext.Context(), orchestration, errorDetail, errorCause)
 	if err != nil {
 		return e.retryResponse(orchestration, message, err)
@@ -599,7 +593,7 @@ func (e *NatsActivityExecutor) handleFatalError(
 }
 
 // maxPersistedErrorBytes bounds the error stored in an orchestration's engine state and sent in its response. The error
-// is returned by the Provision Manager API and, to callers with the admin scope, by the Tenant Manager API as a
+// is returned, to callers with the admin scope only, by the Provision Manager API and by the Tenant Manager API as a
 // participant profile's error cause. It may contain downstream response bodies, so a long error chain must not grow it
 // without limit.
 const maxPersistedErrorBytes = 2048

@@ -29,6 +29,8 @@ Each API is protected by a read scope, a write scope and an admin scope:
 - `provision-manager-api:admin`: scope needed to create and delete activity and orchestration definitions, which decide
   what the agents do. Only callers with this scope get the `processingData` and `outputData` of an orchestration, which
   carry the payload it was started with and the values its activities produced. Other callers get empty maps.
+  The `error` of a failed orchestration may quote internal addresses and downstream responses, so callers without this
+  scope only get a neutral description that names the failed activity.
 
 Note that sometimes read-only APIs are implemented as `POST` endpoints, e.g. when issuing a query. In these cases,
 the `read` scope is sufficient. The admin scopes don't imply the read or write scopes: a client that manages tenants of
