@@ -123,6 +123,12 @@ func (ad Discriminator) String() string {
 }
 
 // ActivityContext provides context to current activity, including access to persistent storage.
+//
+// Activities of the same step run in parallel, and each works on the values as they were when it was started. When an
+// activity returns, the engine stores only the keys it changed: those whose value differs from the one it started with,
+// and those it deleted. Keys it did not change keep the value that a parallel activity may have stored in the meantime.
+// If parallel activities change the same key, the change stored last wins, also if it deletes the key. A value is stored
+// as a whole, so parallel changes within one value are not merged. The same applies to the output values.
 type ActivityContext interface {
 	// OID returns the ID of the orchestration that owns the activity
 	OID() string
@@ -145,7 +151,9 @@ type ActivityContext interface {
 	// ReadValues deserializes the payload into the given result object; must be a pointer. Use JSON tags to control field names and validation.
 	ReadValues(result any) error
 
-	// Delete removes a persistent value from the context
+	// Delete removes a persistent value from the context. The key is also removed from the stored values, even if a
+	// parallel activity changed it in the meantime. Deleting a key that did not exist when the activity was started has
+	// no effect on the stored values.
 	Delete(key string)
 
 	// SetOutputValue sets a value to be returned by the orchestrator
