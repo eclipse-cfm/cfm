@@ -106,7 +106,7 @@ clean:
 #==============================================================================
 
 install-mockery:
-	go install github.com/vektra/mockery/v2@v2.53.7
+	go install github.com/vektra/mockery/v2@v2.53.8
 
 install-golangci-lint:
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
