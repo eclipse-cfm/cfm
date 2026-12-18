@@ -337,59 +337,12 @@ func QueryEntities[T any](
 		return
 	}
 
-	txContext.Execute(req.Context(), func(ctx context.Context) error {
-		totalCount, err := countFn(ctx, predicate)
-		if err != nil {
-			h.HandleError(w, err)
-			return nil
-		}
-
-		h.WriteLinkHeaders(w, path, offset, limit, totalCount)
-
-		h.OK(w)
-		_, err = w.Write([]byte("["))
-		if err != nil {
-			h.Monitor.Infow("Error writing response: %v", err)
-			return nil
-		}
-		first := true
-
-		for entity, err := range queryFn(ctx, predicate, store.PaginationOptions{
-			Offset: offset,
-			Limit:  limit,
-		}) {
-			if err != nil {
-				h.Monitor.Infow("Error streaming results: %v", err)
-				break
-			}
-
-			if !first {
-				_, err = w.Write([]byte(","))
-				if err != nil {
-					h.Monitor.Infow("Error writing response: %v", err)
-					return nil
-				}
-			}
-			first = false
-
-			response := transformFn(entity)
-			if err := json.NewEncoder(w).Encode(response); err != nil {
-				h.Monitor.Infow("Error encoding response: %v", err)
-				break
-			}
-
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
-			}
-		}
-
-		_, err = w.Write([]byte("]"))
-		if err != nil {
-			h.Monitor.Infow("Error writing response: %v", err)
-			return nil
-		}
-		return nil
-	})
+	streamEntities(h, w, req, path, store.PaginationOptions{Offset: offset, Limit: limit},
+		func(ctx context.Context) (int64, error) { return countFn(ctx, predicate) },
+		func(ctx context.Context, options store.PaginationOptions) iter.Seq2[T, error] {
+			return queryFn(ctx, predicate, options)
+		},
+		transformFn, txContext)
 }
 
 func ListEntities[T any](
@@ -406,74 +359,109 @@ func ListEntities[T any](
 		return
 	}
 
-	txContext.Execute(req.Context(), func(ctx context.Context) error {
-
-		totalCount, err := countFn(ctx)
+	offset := req.URL.Query().Get("offset")
+	limit := req.URL.Query().Get("limit")
+	options := store.PaginationOptions{}
+	if offset != "" {
+		offsetVal, err := strconv.Atoi(offset) // Safe conversion as prevision will not be lost
 		if err != nil {
-			h.HandleError(w, err)
-			return nil
+			h.WriteError(w, fmt.Sprintf("Invalid offset: %s", err), http.StatusBadRequest)
+			return
 		}
-		offset := req.URL.Query().Get("offset")
-		limit := req.URL.Query().Get("limit")
-		options := store.PaginationOptions{}
-		if offset != "" {
-			offsetVal, err := strconv.Atoi(offset) // Safe conversion as prevision will not be lost
-			if err != nil {
-				h.WriteError(w, fmt.Sprintf("Invalid offset: %s", err), http.StatusBadRequest)
-				return nil
-			}
-			options.Offset = int64(offsetVal) // Safe conversion as prevision will not be lost
+		options.Offset = int64(offsetVal) // Safe conversion as prevision will not be lost
+	}
+	if limit != "" {
+		limitVal, err := strconv.Atoi(limit)
+		if err != nil {
+			h.WriteError(w, fmt.Sprintf("Invalid limit: %s", err), http.StatusBadRequest)
+			return
 		}
-		if limit != "" {
-			limitVal, err := strconv.Atoi(limit)
-			if err != nil {
-				h.WriteError(w, fmt.Sprintf("Invalid limit: %s", err), http.StatusBadRequest)
-				return nil
-			}
-			options.Limit = int64(limitVal)
-		}
+		options.Limit = int64(limitVal)
+	}
 
+	streamEntities(h, w, req, path, options, countFn, listFn, transformFn, txContext)
+}
+
+// streamEntities reads the entities in a transaction and writes them to the response as a JSON array while they are
+// read.
+//
+// The status 200 is sent together with the first entity, so an error that occurs before is answered with an error
+// status. After that the status cannot be changed anymore. An error then aborts the connection by panicking with
+// http.ErrAbortHandler, so that the client sees a failed transfer and not a valid but incomplete array. For the same
+// reason the array is only closed after the transaction has ended without an error.
+func streamEntities[T any](
+	h *HttpHandler,
+	w http.ResponseWriter,
+	req *http.Request,
+	path string,
+	options store.PaginationOptions,
+	countFn func(context.Context) (int64, error),
+	listFn func(context.Context, store.PaginationOptions) iter.Seq2[T, error],
+	transformFn func(T) any,
+	txContext store.TransactionContext) {
+
+	var totalCount int64
+	started := false
+	// start sends the status and the headers, and opens the array
+	start := func() error {
+		started = true
 		h.WriteLinkHeaders(w, path, options.Offset, options.Limit, totalCount)
-
 		h.OK(w)
-		_, err = w.Write([]byte("["))
-		if err != nil {
-			h.Monitor.Infow("Error writing response: %v", err)
-			return nil
+		_, err := w.Write([]byte("["))
+		return err
+	}
+
+	err := txContext.Execute(req.Context(), func(ctx context.Context) error {
+		var err error
+		if totalCount, err = countFn(ctx); err != nil {
+			return err
 		}
-		first := true
 
 		for entity, err := range listFn(ctx, options) {
 			if err != nil {
-				h.Monitor.Infow("Error streaming results: %v", err)
-				break
+				return fmt.Errorf("failed to read entities: %w", err)
+			}
+			// Encode before writing, so that an entity that cannot be encoded leaves no trace in the response
+			encoded, err := json.Marshal(transformFn(entity))
+			if err != nil {
+				return fmt.Errorf("failed to encode entity: %w", err)
 			}
 
-			if !first {
+			if !started {
+				err = start()
+			} else {
 				_, err = w.Write([]byte(","))
-				if err != nil {
-					h.Monitor.Infow("Error writing response: %v", err)
-					return nil
-				}
 			}
-			first = false
-
-			response := transformFn(entity)
-			if err := json.NewEncoder(w).Encode(response); err != nil {
-				h.Monitor.Infow("Error encoding response: %v", err)
-				break
+			if err != nil {
+				return fmt.Errorf("failed to write response: %w", err)
+			}
+			if _, err = w.Write(append(encoded, '\n')); err != nil {
+				return fmt.Errorf("failed to write response: %w", err)
 			}
 
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
 		}
-
-		_, err = w.Write([]byte("]"))
-		if err != nil {
-			h.Monitor.Infow("Error writing response: %v", err)
-			return nil
-		}
 		return nil
 	})
+
+	if err != nil && !started {
+		h.HandleError(w, err)
+		return
+	}
+	if err == nil && !started {
+		err = start()
+	}
+	if err == nil {
+		_, err = w.Write([]byte("]"))
+	}
+	if err != nil {
+		if req.Context().Err() != nil {
+			h.Monitor.Debugf("Client closed the connection while results were streamed: %v", err)
+		} else {
+			h.Monitor.Severef("Error streaming results, aborting the response: %v", err)
+		}
+		panic(http.ErrAbortHandler)
+	}
 }
