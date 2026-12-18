@@ -201,7 +201,7 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 		e.Monitor.Infof("Activity %s of orchestration %s already completed, continuing with the next step",
 			oMessage.Activity.ID, oMessage.OrchestrationID)
 		activityContext := api.NewActivityContext(ctx, orchestration.ID, oMessage.Activity, orchestration.ProcessingData, orchestration.OutputData)
-		return e.processOnActivityCompletion(activityContext, orchestration, revision, message, oMessage)
+		return e.processOnActivityCompletion(activityContext, activityChanges{}, orchestration, revision, message, oMessage)
 	}
 
 	// Track attempt number for this activity — persisted across reschedules so all executions can be correlated
@@ -231,7 +231,7 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 		// reschedules forever or a completion that keeps failing. Stop here and mark the orchestration errored.
 		e.Monitor.Severef("Giving up on activity %s of orchestration %s after %d deliveries",
 			oMessage.Activity.ID, oMessage.OrchestrationID, natsclient.ActivityMaxDeliver)
-		return e.handleFatalError(activityContext, orchestration, revision,
+		return e.handleFatalError(activityContext, activityChanges{}, orchestration, revision,
 			fmt.Errorf("activity %s was delivered %d times without completing", oMessage.Activity.ID, natsclient.ActivityMaxDeliver), message)
 	}
 
@@ -245,7 +245,14 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 	activityStartedCounter.Add(ctx, 1, activityAttrs)
 	activityStart := time.Now()
 
+	// The activity works on the maps of the orchestration. Record what it changed, so that only its changes are written to
+	// a state that parallel activities may have updated in the meantime.
+	processingBefore, outputBefore := snapshotData(orchestration.ProcessingData), snapshotData(orchestration.OutputData)
 	result := e.runActivity(ctx, orchestration, oMessage.Activity)
+	changes := activityChanges{
+		processing: processingBefore.changes(orchestration.ProcessingData),
+		output:     outputBefore.changes(orchestration.OutputData),
+	}
 
 	activityDurationHistogram.Record(ctx, float64(time.Since(activityStart).Milliseconds()),
 		metric.WithAttributes(
@@ -256,13 +263,13 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 
 	switch result.Result {
 	case api.ActivityResultRetryError:
-		return e.handleRetryError(activityContext, orchestration, revision, message, oMessage.Activity.ID, result)
+		return e.handleRetryError(activityContext, changes, orchestration, revision, message, oMessage.Activity.ID, result)
 
 	case api.ActivityResultFatalError:
-		return e.handleFatalError(activityContext, orchestration, revision, result.Error, message)
+		return e.handleFatalError(activityContext, changes, orchestration, revision, result.Error, message)
 
 	case api.ActivityResultWait:
-		if err := e.persistState(activityContext, orchestration, revision); err != nil {
+		if err := e.persistState(activityContext, changes, orchestration, revision); err != nil {
 			// Acking would lose the state the activity produced for good, so run the activity again later
 			return natsclient.NakError(message, err)
 		}
@@ -277,7 +284,7 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 		otel.GetTextMapPropagator().Inject(ctx, m)
 		orchestration.EngineState.TraceContext = m["traceparent"]
 
-		if err := e.persistState(activityContext, orchestration, revision); err != nil {
+		if err := e.persistState(activityContext, changes, orchestration, revision); err != nil {
 			// The rescheduled run would see stale state, so run the activity again from the last persisted state
 			return natsclient.NakError(message, err)
 		}
@@ -287,7 +294,7 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 		return nil
 	}
 
-	return e.processOnActivityCompletion(activityContext, orchestration, revision, message, oMessage)
+	return e.processOnActivityCompletion(activityContext, changes, orchestration, revision, message, oMessage)
 }
 
 // runActivity runs the activity processor with a deadline of ActivityTimeout. Only the processor gets the deadline: the
@@ -319,15 +326,10 @@ func (e *NatsActivityExecutor) runActivity(ctx context.Context, orchestration ap
 }
 
 // persistState saves the data the activity produced and the engine's bookkeeping to the KV store.
-func (e *NatsActivityExecutor) persistState(activityContext api.ActivityContext, orchestration api.Orchestration, revision uint64) error {
+func (e *NatsActivityExecutor) persistState(activityContext api.ActivityContext, changes activityChanges, orchestration api.Orchestration, revision uint64) error {
 	engineState := orchestration.EngineState
 	if _, _, err := UpdateOrchestration(activityContext.Context(), orchestration, revision, e.Client, func(o *api.Orchestration) {
-		for key, value := range activityContext.Values() {
-			o.ProcessingData[key] = value
-		}
-		for key, value := range activityContext.OutputValues() {
-			o.OutputData[key] = value
-		}
+		changes.applyTo(o)
 		o.EngineState.Merge(engineState)
 	}); err != nil {
 		e.Monitor.Warnf("Failed to persist orchestration state for %s: %v", orchestration.ID, err)
@@ -338,6 +340,7 @@ func (e *NatsActivityExecutor) persistState(activityContext api.ActivityContext,
 
 func (e *NatsActivityExecutor) processOnActivityCompletion(
 	activityContext api.ActivityContext,
+	changes activityChanges,
 	orchestration api.Orchestration,
 	revision uint64,
 	message jetstream.Msg,
@@ -346,13 +349,7 @@ func (e *NatsActivityExecutor) processOnActivityCompletion(
 	// The orchestration state must be saved and re-read to determine if activities completed after the last read and the orchestration is complete.
 	engineState := orchestration.EngineState
 	orchestration, revision, err := UpdateOrchestration(activityContext.Context(), orchestration, revision, e.Client, func(o *api.Orchestration) {
-		for key, value := range activityContext.Values() {
-			o.ProcessingData[key] = value
-		}
-
-		for key, value := range activityContext.OutputValues() {
-			o.OutputData[key] = value
-		}
+		changes.applyTo(o)
 		o.EngineState.Merge(engineState)
 		o.Completed[oMessage.Activity.ID] = struct{}{} // Mark current activity as completed
 	})
@@ -497,6 +494,7 @@ func (e *NatsActivityExecutor) publishResponse(ctx context.Context, orchestratio
 // errored rather than retried forever.
 func (e *NatsActivityExecutor) handleRetryError(
 	activityContext api.ActivityContext,
+	changes activityChanges,
 	orchestration api.Orchestration,
 	revision uint64,
 	message jetstream.Msg,
@@ -517,7 +515,7 @@ func (e *NatsActivityExecutor) handleRetryError(
 	if retries >= e.maxActivityRetries() {
 		e.Monitor.Severef("Giving up on activity %s of orchestration %s after %d failed attempts: %v",
 			activityID, orchestration.ID, retries, resultErr)
-		return e.handleFatalError(activityContext, orchestration, revision,
+		return e.handleFatalError(activityContext, changes, orchestration, revision,
 			fmt.Errorf("activity %s failed %d times: %w", activityID, retries, resultErr), message)
 	}
 
@@ -528,7 +526,7 @@ func (e *NatsActivityExecutor) handleRetryError(
 
 	// The message is redelivered either way; if the retry count could not be saved, the cap is still enforced by the
 	// consumer's MaxDeliver
-	_ = e.persistState(activityContext, orchestration, revision)
+	_ = e.persistState(activityContext, changes, orchestration, revision)
 	if err := message.NakWithDelay(delay); err != nil {
 		return fmt.Errorf("retriable failure when executing activity message and NAK response %s (errors: %w, %v)",
 			orchestration.ID, resultErr, err)
@@ -545,6 +543,7 @@ func (e *NatsActivityExecutor) handleRetryError(
 // Returns an error with specific details about the fatal failure.
 func (e *NatsActivityExecutor) handleFatalError(
 	activityContext api.ActivityContext,
+	changes activityChanges,
 	orchestration api.Orchestration,
 	revision uint64,
 	resultErr error,
@@ -553,18 +552,7 @@ func (e *NatsActivityExecutor) handleFatalError(
 	engineState := orchestration.EngineState
 	errorCause := truncateError(resultErr.Error())
 	if _, _, err := UpdateOrchestration(activityContext.Context(), orchestration, revision, e.Client, func(o *api.Orchestration) {
-		if o.ProcessingData == nil {
-			o.ProcessingData = make(map[string]any)
-		}
-		for key, value := range activityContext.Values() {
-			o.ProcessingData[key] = value
-		}
-		if o.OutputData == nil {
-			o.OutputData = make(map[string]any)
-		}
-		for key, value := range activityContext.OutputValues() {
-			o.OutputData[key] = value
-		}
+		changes.applyTo(o)
 		o.SetState(api.OrchestrationStateErrored)
 		o.EngineState.Merge(engineState)
 		o.EngineState.Error = errorCause
