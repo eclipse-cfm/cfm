@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse-cfm/cfm/common/model"
 	"github.com/eclipse-cfm/cfm/common/natsclient"
 	"github.com/eclipse-cfm/cfm/common/natsfixtures"
 	"github.com/eclipse-cfm/cfm/common/store"
@@ -30,6 +31,7 @@ import (
 	aMocks "github.com/eclipse-cfm/cfm/pmanager/api/mocks"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -170,6 +172,50 @@ func TestIndexWatcher_UpdateThatCannotBeIndexedIsDropped(t *testing.T) {
 	// give a redelivery a chance to show up
 	time.Sleep(500 * time.Millisecond)
 	assert.Equal(t, int32(1), index.rejections.Load(), "the update should be delivered exactly once")
+}
+
+// An orchestration fails while no watcher is running. The bucket keeps only the latest revision, so the errored state is
+// the first one the watcher sees, and the orchestration is still compensated.
+func TestIndexWatcher_FailureWhileNotWatchingIsCompensated(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+
+	const bucket = "cfm-bucket"
+	nt, err := natsfixtures.SetupNatsContainer(ctx, bucket)
+	require.NoError(t, err)
+	defer natsfixtures.TeardownNatsContainer(ctx, nt)
+
+	for _, state := range []api.OrchestrationState{api.OrchestrationStateRunning, api.OrchestrationStateErrored} {
+		data, err := json.Marshal(createWatcherOrchestration("orch-1", "corr-1", state))
+		require.NoError(t, err)
+		_, err = nt.Client.KVStore.Put(ctx, api.OrchestrationKey("", "orch-1"), data)
+		require.NoError(t, err)
+	}
+
+	started := make(chan string, 10)
+	pManager := &aMocks.MockProvisionManager{}
+	pManager.On("Start", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		started <- args.Get(1).(*model.OrchestrationManifest).ID
+	}).Return(&api.Orchestration{}, nil)
+	watcher := createTestWatcher(createTestStore(t), &store.NoOpTransactionContext{}, pManager, definitionManagerWithCompensation("TestType", "test.rollback"))
+
+	consumer, err := SetupIndexWatcherConsumer(ctx, nt.Client, bucket)
+	require.NoError(t, err)
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	defer stopLoop()
+	loop := &natsclient.FetchLoop{}
+	go func() {
+		_ = loop.Run(loopCtx, consumer, system.NoopMonitor{}, func(_ context.Context, msg jetstream.Msg) {
+			watcher.onMessage(msg.Data(), msg)
+		})
+	}()
+
+	select {
+	case id := <-started:
+		assert.Equal(t, CompensationID("orch-1"), id)
+	case <-ctx.Done():
+		t.Fatal("the compensation was not started")
+	}
 }
 
 // rejectingIndex is an orchestration index that can never store the entry of one orchestration, as a database does for

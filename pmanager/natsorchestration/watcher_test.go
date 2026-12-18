@@ -202,6 +202,50 @@ func TestOnMessage_CompensationReferencesFailedOrchestration(t *testing.T) {
 	assert.Equal(t, 0, msg.NakCalls)
 }
 
+// An orchestration that is first seen as errored is indexed and compensated, and only once if the update is repeated
+func TestOnMessage_FirstSeenErrored_StartsCompensation(t *testing.T) {
+	index := createTestStore(t)
+	pManager := &mocks.MockProvisionManager{}
+	pManager.On("Start", mock.Anything, mock.MatchedBy(func(manifest *model.OrchestrationManifest) bool {
+		return manifest.OrchestrationType == "test.rollback" &&
+			manifest.CorrelationID == "corr-1" &&
+			manifest.CompensatedManifestID == "orch-1" &&
+			manifest.ID == CompensationID("orch-1")
+	})).Return(&api.Orchestration{}, nil).Once()
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, pManager, definitionManagerWithCompensation("TestType", "test.rollback"))
+
+	msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateErrored))
+	watcher.onMessage(msg.Data, msg)
+	watcher.onMessage(msg.Data, msg)
+
+	pManager.AssertNumberOfCalls(t, "Start", 1)
+	entry, err := index.FindByID(t.Context(), "default.orch-1")
+	require.NoError(t, err)
+	assert.Equal(t, api.OrchestrationStateErrored, entry.State)
+	assert.Equal(t, 2, msg.AckCalls)
+	assert.Equal(t, 0, msg.NakCalls)
+}
+
+// An orchestration that is first seen as errored is only indexed if its definition declares no compensation type
+func TestOnMessage_FirstSeenErrored_NoCompensationWithoutCompensationType(t *testing.T) {
+	index := createTestStore(t)
+	pManager := &mocks.MockProvisionManager{}
+	manager := &mocks.MockDefinitionManager{}
+	manager.On("QueryOrchestrationDefinitions", mock.Anything, model.DefaultNamespace, mock.Anything).Return([]api.OrchestrationDefinition{
+		{Type: "TestType", TemplateRef: "template-1"},
+	}, nil).Once()
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, pManager, manager)
+
+	msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateErrored))
+	watcher.onMessage(msg.Data, msg)
+
+	pManager.AssertNotCalled(t, "Start", mock.Anything, mock.Anything)
+	manager.AssertExpectations(t)
+	_, err := index.FindByID(t.Context(), "default.orch-1")
+	require.NoError(t, err)
+	assert.Equal(t, 1, msg.AckCalls)
+}
+
 // The compensation reports to the initiator of the failed orchestration
 func TestOnMessage_CompensationUsesReplyToOfFailedOrchestration(t *testing.T) {
 	index := createTestStore(t)

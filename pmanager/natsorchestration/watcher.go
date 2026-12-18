@@ -72,6 +72,8 @@ type OrchestrationIndexWatcher struct {
 }
 
 // onMessage records an orchestration update in the index and starts a compensation when an orchestration has failed.
+// The bucket keeps only the latest revision of an orchestration, so the first update the watcher receives may already
+// be the failure. It is compensated in the same way as a failure of an orchestration that is already indexed.
 // The message is acknowledged only once the index transaction has committed. If the index cannot be read or written,
 // or the compensation cannot be started, the transaction is rolled back and the message is rejected so that it is
 // redelivered. An update that can never be indexed is dropped instead, see reject.
@@ -98,34 +100,20 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 			if _, err := w.index.Create(ctx, entry); err != nil {
 				return fmt.Errorf("failed to create orchestration entry: %w", err)
 			}
-			return nil
-		}
-
-		// Only update if state and timestamp changed and not in a terminal state (messages may arrive out of order)
-		if (currentEntry.State == orchestration.State && orchestration.StateTimestamp == currentEntry.StateTimestamp) ||
-			currentEntry.State == api.OrchestrationStateCompleted ||
-			currentEntry.State == api.OrchestrationStateErrored {
-			return nil
-		}
-		entry.State = orchestration.State
-		entry.StateTimestamp = orchestration.StateTimestamp
-		if err := w.index.Update(ctx, entry); err != nil {
-			return fmt.Errorf("failed to update orchestration entry: %w", err)
-		}
-
-		// the orchestration failed, kick off the compensation declared by its definition
-		if orchestration.State == api.OrchestrationStateErrored {
-			err := w.startCompensationOrchestration(ctx, orchestration)
-			switch {
-			case err == nil:
-			case isPermanent(err):
-				// Retrying cannot start the compensation, for example because the definition was deleted or because
-				// the compensation ID is taken by another orchestration. The failure is still recorded in the index,
-				// and the missing compensation is reported.
-				w.monitor.Severef("Orchestration [%s] failed and its compensation cannot be started: %v", orchestration.ID, err)
-			default:
-				return fmt.Errorf("failed to start compensation: %w", err)
+		} else {
+			// Only update if state and timestamp changed and not in a terminal state (messages may arrive out of order)
+			if (currentEntry.State == orchestration.State && orchestration.StateTimestamp == currentEntry.StateTimestamp) ||
+				currentEntry.State == api.OrchestrationStateCompleted ||
+				currentEntry.State == api.OrchestrationStateErrored {
+				return nil
 			}
+			if err := w.index.Update(ctx, entry); err != nil {
+				return fmt.Errorf("failed to update orchestration entry: %w", err)
+			}
+		}
+
+		if orchestration.State == api.OrchestrationStateErrored {
+			return w.compensate(ctx, orchestration)
 		}
 		return nil
 	})
@@ -136,6 +124,43 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 	if err := msg.Ack(); err != nil {
 		w.monitor.Infof("Failed to acknowledge message for orchestration %s: %v", orchestration.ID, err)
 	}
+}
+
+// compensate kicks off the compensation that the definition of the failed orchestration declares. An error is returned
+// only if a retry may start the compensation. If it can never be started, for example because the definition was deleted
+// or because the compensation ID is taken by another orchestration, the missing compensation is reported instead, so
+// that the failure is still recorded in the index.
+func (w *OrchestrationIndexWatcher) compensate(ctx context.Context, orchestration api.Orchestration) error {
+	err := w.startCompensationOrchestration(ctx, orchestration)
+	if err == nil {
+		return nil
+	}
+	if !isPermanent(err) {
+		return fmt.Errorf("failed to start compensation: %w", err)
+	}
+	if errors.Is(err, types.ErrConflict) {
+		// The compensation may have been started before with another type, if the definition has changed since then
+		compensated, lookupErr := w.isCompensated(ctx, orchestration)
+		if lookupErr != nil {
+			return fmt.Errorf("failed to look up existing compensation: %w", lookupErr)
+		}
+		if compensated {
+			w.monitor.Infof("Orchestration [%s] failed and its compensation was already started", orchestration.ID)
+			return nil
+		}
+	}
+	w.monitor.Severef("Orchestration [%s] failed and its compensation cannot be started: %v", orchestration.ID, err)
+	return nil
+}
+
+// isCompensated returns whether the orchestration that holds the compensation ID of the failed orchestration was started
+// to compensate it. Callers can choose the IDs of their orchestrations, so the ID alone does not prove that.
+func (w *OrchestrationIndexWatcher) isCompensated(ctx context.Context, orchestration api.Orchestration) (bool, error) {
+	existing, err := w.provisionManager.GetOrchestration(ctx, model.NamespaceOrDefault(orchestration.Namespace), CompensationID(orchestration.ID))
+	if err != nil {
+		return false, err
+	}
+	return existing != nil && existing.CompensatedOrchestrationID == orchestration.ID, nil
 }
 
 // reject handles an orchestration update that could not be indexed. The update is redelivered after a delay that grows
