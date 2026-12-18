@@ -356,6 +356,9 @@ func TestOrchestrationTemplateValidation(t *testing.T) {
 	}{
 		{name: "valid activities", activities: map[string][]ActivityDto{"cfm.orchestration.vpa.deploy": valid}},
 		{name: "no activities", activities: map[string][]ActivityDto{}, wantErr: true},
+		{name: "type without activities", activities: map[string][]ActivityDto{"cfm.orchestration.vpa.deploy": {}}, wantErr: true},
+		{name: "empty orchestration type", activities: map[string][]ActivityDto{"": valid}, wantErr: true},
+		{name: "invalid orchestration type", activities: map[string][]ActivityDto{"cfm/deploy": valid}, wantErr: true},
 		{name: "activity without ID", activities: map[string][]ActivityDto{"cfm.orchestration.vpa.deploy": {{Type: "cfm.edcv"}}}, wantErr: true},
 		{name: "activity with invalid type", activities: map[string][]ActivityDto{"cfm.orchestration.vpa.deploy": {{ID: "a1", Type: "cfm/edcv"}}}, wantErr: true},
 		{name: "invalid activity in a later entry", activities: map[string][]ActivityDto{"cfm.orchestration.vpa.deploy": valid, "cfm.orchestration.vpa.dispose": {{ID: "a2"}}}, wantErr: true},

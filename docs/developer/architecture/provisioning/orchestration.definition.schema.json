@@ -31,8 +31,12 @@
           "type": "object",
           "description": "Maps an orchestration type to the activities of an orchestration of that type",
           "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/definitions/ModelType"
+          },
           "additionalProperties": {
             "type": "array",
+            "minItems": 1,
             "items": {
               "$ref": "#/definitions/ActivityType"
             }
