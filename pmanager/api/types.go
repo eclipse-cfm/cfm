@@ -167,6 +167,18 @@ func (o *Orchestration) GetStepForActivity(activityId string) (*OrchestrationSte
 	return nil, errors.New("step not found for activity: " + activityId)
 }
 
+// GetActivity returns the activity with the given ID from the steps of the orchestration, and false if no step contains it.
+func (o *Orchestration) GetActivity(activityID string) (Activity, bool) {
+	for _, step := range o.Steps {
+		for _, activity := range step.Activities {
+			if activity.ID == activityID {
+				return activity, true
+			}
+		}
+	}
+	return Activity{}, false
+}
+
 // GetNextStepActivities retrieves activities from the step immediately following the one containing the specified activity.
 // Returns an empty slice if the specified activity is in the last step or not found.
 func (o *Orchestration) GetNextStepActivities(currentActivity string) []Activity {

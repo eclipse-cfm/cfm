@@ -134,6 +134,9 @@ func (e *NatsActivityExecutor) processLoop(ctx context.Context, consumer jetstre
 // processing is complete, the orchestration state is updated, messages for the next activities are enqueued if the
 // orchestration can proceed, and the original message is acknowledged.
 //
+// The message only selects the activity: what runs is the activity stored with the orchestration, see storedActivity. A
+// message that does not match the stored orchestration is terminated without changing the orchestration.
+//
 // Returns an error if message processing fails.
 func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetstream.Msg) (err error) {
 	defer natsclient.TermOnPanic(message, e.Monitor, &err)
@@ -167,6 +170,18 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 		}
 		return fmt.Errorf("failed to read orchestration data: %w", err)
 	}
+
+	activity, err := e.storedActivity(orchestration, oMessage.Activity.ID)
+	if err != nil {
+		// The steps of an orchestration never change, so delivering the message again cannot succeed. The orchestration is
+		// left alone: failing it would let a wrong message stop an orchestration that is otherwise fine.
+		e.Monitor.Severef("Dropping activity message: %v", err)
+		if termErr := message.Term(); termErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to TERM message: %w", termErr))
+		}
+		return fmt.Errorf("activity message does not match its orchestration: %w", err)
+	}
+	oMessage.Activity = activity // Don't use the type or the discriminator of the message from here on
 
 	if orchestration.ProcessingData == nil {
 		orchestration.ProcessingData = make(map[string]any)
@@ -295,6 +310,21 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 	}
 
 	return e.processOnActivityCompletion(activityContext, changes, orchestration, revision, message, oMessage)
+}
+
+// storedActivity returns the activity with the given ID as it is stored with the orchestration. It returns an error if the
+// orchestration has no such activity, or if the activity is not of the type that the executor runs. Types that differ only
+// in dots and dashes share a consumer, see natsclient.ConsumerName, so they count as the same type.
+func (e *NatsActivityExecutor) storedActivity(orchestration api.Orchestration, activityID string) (api.Activity, error) {
+	activity, found := orchestration.GetActivity(activityID)
+	if !found {
+		return api.Activity{}, fmt.Errorf("orchestration %s has no activity %q", orchestration.ID, activityID)
+	}
+	if natsclient.ConsumerName(e.Namespace, activity.Type.String()) != natsclient.ConsumerName(e.Namespace, e.ActivityType) {
+		return api.Activity{}, fmt.Errorf("activity %s of orchestration %s is of type %q, not of type %q",
+			activityID, orchestration.ID, activity.Type, e.ActivityType)
+	}
+	return activity, nil
 }
 
 // runActivity runs the activity processor with a deadline of ActivityTimeout. Only the processor gets the deadline: the

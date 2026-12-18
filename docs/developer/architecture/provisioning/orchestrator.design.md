@@ -261,6 +261,12 @@ When an orchestration is executed, the Orchestrator reliably enqueues activity m
 dequeued and processed by an associated activity executor. The executor delegates to an `ActivityProcessor` to process
 the message. The Orchestrator is responsible for handling system reliability, context persistence, and recovery.
 
+An activity message names an orchestration and one of its activities. The executor looks the activity up in the stored
+orchestration and runs it with the stored type and discriminator. If the orchestration has no activity with that ID, or
+the type of the activity is not the `ActivityType` the executor is configured with, the message is logged and terminated:
+the activity does not run and the orchestration is not changed. Types that differ only in `.` and `-` count as the same
+type, because their messages go to the same queue.
+
 An `ActivityProcessor` is an extensibility point for integrating technologies such as Terraform or custom operations
 code into the orchestration process. For example, a Terraform processor would gather input data associated with the
 orchestration and pass it to a Terraform script for execution. The `ActivityProcessor` interface is defined in

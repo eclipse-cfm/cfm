@@ -300,6 +300,12 @@ The permissions narrow what a compromised component can do, but some trust remai
   response whose `manifestId` matches an orchestration it started (or the PM's auto-compensation of it), as the TM
   does, but an agent can still forge the outcome of an in-flight orchestration. Signing envelopes would close this
   gap.
+- **Orchestration agents can trigger and report activities.** An agent runs an activity message only if the stored
+  orchestration has an activity with that ID and of the agent's type, and it uses the stored type and discriminator, not
+  those of the message. Any other message is terminated and logged. Every component that may publish to an activity
+  subject of the namespace can still make the agent run an activity of a stored orchestration before its turn or more
+  than once, as long as the activity has not completed. An agent can also report any result, and set any processing and
+  output data, for an activity it was asked to run.
 - **All components may create the KV bucket.** The shared client setup creates the bucket on start when it is missing,
   so even managers and lifecycle agents need `$JS.API.STREAM.CREATE.KV_<bucket>` unless the bucket is provisioned out of
   band. No component needs to update an existing bucket, and only a stream created before namespaces were introduced
