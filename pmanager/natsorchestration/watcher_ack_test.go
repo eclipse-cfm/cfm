@@ -23,6 +23,7 @@ import (
 	"github.com/eclipse-cfm/cfm/common/mocks"
 	"github.com/eclipse-cfm/cfm/common/model"
 	"github.com/eclipse-cfm/cfm/common/store"
+	"github.com/eclipse-cfm/cfm/common/system"
 	"github.com/eclipse-cfm/cfm/common/types"
 	"github.com/eclipse-cfm/cfm/pmanager/api"
 	aMocks "github.com/eclipse-cfm/cfm/pmanager/api/mocks"
@@ -524,6 +525,8 @@ func TestOnMessage_CompensationPermanentError_IndexedAndAcked(t *testing.T) {
 			index := createTestStore(t)
 			pManager := &aMocks.MockProvisionManager{}
 			pManager.On("Start", mock.Anything, mock.Anything).Return(nil, tt.startErr)
+			// the orchestration that holds the compensation ID was not started as a compensation
+			pManager.On("GetOrchestration", mock.Anything, model.DefaultNamespace, "orch-1-compensation").Return(&api.Orchestration{ID: "orch-1-compensation"}, nil)
 			definitionManager := &aMocks.MockDefinitionManager{}
 			definitionManager.On("QueryOrchestrationDefinitions", mock.Anything, model.DefaultNamespace, mock.Anything).Return(tt.definitions, nil)
 			watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, pManager, definitionManager)
@@ -538,6 +541,67 @@ func TestOnMessage_CompensationPermanentError_IndexedAndAcked(t *testing.T) {
 			assert.Equal(t, api.OrchestrationStateErrored, entry.State)
 		})
 	}
+}
+
+// The compensation ID is taken - verify that an existing compensation of the failed orchestration counts as success, that
+// an orchestration of somebody else is reported, and that a failed lookup is retried
+func TestOnMessage_CompensationConflict(t *testing.T) {
+	tests := []struct {
+		name         string
+		existing     *api.Orchestration
+		lookupErr    error
+		wantReported int
+		wantAcks     int
+		wantNaks     int
+	}{
+		{"already compensated", &api.Orchestration{CompensatedOrchestrationID: "orch-1"}, nil, 0, 1, 0},
+		{"not a compensation", &api.Orchestration{}, nil, 1, 1, 0},
+		{"compensation of another orchestration", &api.Orchestration{CompensatedOrchestrationID: "orch-2"}, nil, 1, 1, 0},
+		{"lookup fails", nil, errors.New("kv unavailable"), 0, 0, 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pManager := &aMocks.MockProvisionManager{}
+			pManager.On("Start", mock.Anything, mock.Anything).Return(nil, fmt.Errorf("orchestration already exists: %w", types.ErrConflict)).Once()
+			pManager.On("GetOrchestration", mock.Anything, model.DefaultNamespace, "orch-1-compensation").Return(tt.existing, tt.lookupErr).Once()
+			monitor := &severeCountingMonitor{}
+			watcher := createTestWatcher(createTestStore(t), &store.NoOpTransactionContext{}, pManager, definitionManagerWithCompensation("TestType", "test.rollback"))
+			watcher.monitor = monitor
+
+			msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateErrored))
+			watcher.onMessage(msg.Data, msg)
+
+			pManager.AssertExpectations(t)
+			assert.Equal(t, tt.wantReported, monitor.severe)
+			assert.Equal(t, tt.wantAcks, msg.AckCalls)
+			assert.Equal(t, tt.wantNaks, msg.NakCalls)
+		})
+	}
+}
+
+// The first update of an orchestration is its failure and the compensation start fails - verify the update is retried
+func TestOnMessage_FirstSeenErrored_CompensationStartError_NakWithDelay(t *testing.T) {
+	pManager := &aMocks.MockProvisionManager{}
+	pManager.On("Start", mock.Anything, mock.Anything).Return(nil, errors.New("kv unavailable")).Once()
+	watcher := createTestWatcher(createTestStore(t), &store.NoOpTransactionContext{}, pManager, definitionManagerWithCompensation("TestType", "test.rollback"))
+
+	msg := createNatsMsg(t, createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateErrored))
+	watcher.onMessage(msg.Data, msg)
+
+	pManager.AssertExpectations(t)
+	assert.Equal(t, 0, msg.AckCalls)
+	assert.Equal(t, []time.Duration{watcherRedeliveryDelay}, msg.NakDelays)
+}
+
+// severeCountingMonitor counts the severe messages that are logged
+type severeCountingMonitor struct {
+	system.NoopMonitor
+	severe int
+}
+
+func (m *severeCountingMonitor) Severef(string, ...any) {
+	m.severe++
 }
 
 // A client error that is wrapped by a recoverable or a fatal error comes from a store or from NATS - verify it is retried
