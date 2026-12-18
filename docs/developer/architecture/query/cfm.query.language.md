@@ -108,6 +108,10 @@ neighbouring pages. To read another page, the caller sends the request again wit
 The query endpoints parse the predicate before they start the database transaction, so a rejected request does not
 take a connection from the pool.
 
+The entities are streamed while they are read from the database. An error before the first entity is sent is answered
+with an error status. After that the status `200 OK` is already sent, so the server aborts the connection and does not
+close the JSON array. A caller must treat a failed transfer as a failed query, and not use the entities it received.
+
 ### Example Queries
 
 Simple equality:
