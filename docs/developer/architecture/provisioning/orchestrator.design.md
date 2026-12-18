@@ -183,6 +183,12 @@ Activities form a Directed Acyclic Graph (DAG) by declaring dependencies using t
 time, the activities will be ordered using a topological sort and grouping activities into tiers of parallel execution
 steps based on their dependencies.
 
+The graph is validated when a definition is created. Every orchestration type must have at least one activity, the
+activity ids must be unique within the type, and every entry of `dependsOn` must be the id of an activity of the same
+type. The dependencies must not form a cycle. An orchestration type consists of letters, digits, `.`, `_` and `-`, and
+together with its namespace it must not be longer than 254 characters. A template that violates one of these rules is
+answered with `400`.
+
 An activity has the following properties:
 
 - `id`: The activity identifier, unique within its orchestration type.

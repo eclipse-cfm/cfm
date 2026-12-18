@@ -44,7 +44,7 @@ type OrchestrationDefinitionDto struct {
 	Namespace   string                   `json:"namespace,omitempty"`
 	Description string                   `json:"description,omitempty"`
 	Schema      map[string]any           `json:"schema,omitempty"`
-	Activities  map[string][]ActivityDto `json:"activities" validate:"required,min=1,dive,dive"`
+	Activities  map[string][]ActivityDto `json:"activities" validate:"required,min=1,dive,keys,required,modeltype,endkeys,min=1,dive"`
 	TemplateRef string                   `json:"templateRef" validate:"required"`
 	// CompensationType is the orchestration type that compensates this definition when one of its orchestrations fails
 	CompensationType string `json:"compensationType,omitempty"`
@@ -62,7 +62,7 @@ type OrchestrationTemplate struct {
 	Description string                   `json:"description,omitempty"`
 	Schema      map[string]any           `json:"schema,omitempty"`
 	ID          string                   `json:"id"`
-	Activities  map[string][]ActivityDto `json:"activities" validate:"required,min=1,dive,dive"`
+	Activities  map[string][]ActivityDto `json:"activities" validate:"required,min=1,dive,keys,required,modeltype,endkeys,min=1,dive"`
 	// Compensation maps an orchestration type in Activities to the orchestration type in Activities that is started when
 	// an orchestration of the first type fails. An orchestration type without an entry is not compensated.
 	Compensation map[string]string `json:"compensation,omitempty"`

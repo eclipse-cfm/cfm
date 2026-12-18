@@ -298,6 +298,42 @@ func DefinitionKey(namespace string, definitionType string) string {
 	return model.NamespaceOrDefault(namespace) + definitionKeySeparator + definitionType
 }
 
+// MaxDefinitionKeyLength is the longest definition key that the definition store holds, see DefinitionKey.
+const MaxDefinitionKeyLength = 255
+
+// Validate returns a client error if no orchestration can ever run with the definition. The type must be a valid type
+// whose key, see DefinitionKey, fits into the definition store. There must be at least one activity, the activity IDs
+// must be unique, and the activities must only depend on each other, without a cycle. Whether the activity types exist
+// and provide each other's input is not checked.
+func (o *OrchestrationDefinition) Validate() error {
+	if err := model.Validator.Var(o.Type.String(), "required,modeltype"); err != nil {
+		return types.NewClientError("invalid orchestration type %q: must consist of letters, digits, '.', '_' and '-'", o.Type)
+	}
+	if maxLength := MaxDefinitionKeyLength - len(DefinitionKey(o.Namespace, "")); len(o.Type) > maxLength {
+		// the type is not quoted, since it is too long
+		return types.NewClientError("invalid orchestration type: must be at most %d characters in this namespace", max(maxLength, 0))
+	}
+
+	path := "activities." + o.Type.String()
+	if len(o.Activities) == 0 {
+		return types.NewValidationError(path, "an orchestration type must have at least one activity")
+	}
+	ids := make(map[string]struct{}, len(o.Activities))
+	for _, activity := range o.Activities {
+		if activity.ID == "" {
+			return types.NewValidationError(path, "an activity must have an ID")
+		}
+		if _, exists := ids[activity.ID]; exists {
+			return types.NewValidationError(path, fmt.Sprintf("duplicate activity ID: %s", activity.ID))
+		}
+		ids[activity.ID] = struct{}{}
+	}
+	if _, err := sortActivities(o.Activities); err != nil {
+		return types.NewValidationError(path, err.Error())
+	}
+	return nil
+}
+
 // OrchestrationKey returns the key of the orchestration with the given ID in the given namespace, under which its state
 // is stored in the JetStream key-value store and its entry in the orchestration index: namespace + "." + ID. An empty
 // namespace is model.DefaultNamespace. A namespace does not contain a dot, so the keys of different namespaces never
@@ -368,21 +404,9 @@ func InstantiateOrchestration(id string, correlationID string, orchestrationType
 		Completed:         make(map[string]struct{}),
 	}
 
-	graph := dag.NewGraph[Activity]()
-	for _, activity := range activities {
-		graph.AddVertex(activity.ID, &activity)
-	}
-	for _, activity := range activities {
-		for _, dependency := range activity.DependsOn {
-			if _, exists := graph.Vertices[dependency]; !exists {
-				return nil, fmt.Errorf("dependency not found: %s", dependency)
-			}
-			graph.AddEdge(activity.ID, dependency)
-		}
-	}
-	sorted := graph.ParallelTopologicalSort()
-	if sorted.HasCycle {
-		return nil, fmt.Errorf("cycle detected in orchestration definition: %s", sorted.CyclePath)
+	sorted, err := sortActivities(activities)
+	if err != nil {
+		return nil, err
 	}
 
 	// Reverse the iteration order because the sorted list starts with the activities that must be processed last
@@ -400,4 +424,27 @@ func InstantiateOrchestration(id string, correlationID string, orchestrationType
 	}
 
 	return orchestration, nil
+}
+
+// sortActivities groups the activities into levels that can run in parallel, starting with the activities that must be
+// processed last. It returns an error if an activity depends on an activity that is not in the list, or if the
+// dependencies form a cycle. Of several activities with the same ID only the first is kept.
+func sortActivities(activities []Activity) (*dag.ParallelSortResult[Activity], error) {
+	graph := dag.NewGraph[Activity]()
+	for _, activity := range activities {
+		graph.AddVertex(activity.ID, &activity)
+	}
+	for _, activity := range activities {
+		for _, dependency := range activity.DependsOn {
+			if _, exists := graph.Vertices[dependency]; !exists {
+				return nil, fmt.Errorf("dependency not found: %s", dependency)
+			}
+			graph.AddEdge(activity.ID, dependency)
+		}
+	}
+	sorted := graph.ParallelTopologicalSort()
+	if sorted.HasCycle {
+		return nil, fmt.Errorf("cycle detected in orchestration definition: %s", sorted.CyclePath)
+	}
+	return sorted, nil
 }

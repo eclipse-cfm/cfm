@@ -37,6 +37,10 @@ func (d definitionManager) CreateOrchestrationDefinition(ctx context.Context, de
 		if err := normalizeNamespace(&definition.Namespace); err != nil {
 			return nil, err
 		}
+		// The checks below rely on a valid activity graph
+		if err := definition.Validate(); err != nil {
+			return nil, err
+		}
 		var missingErrors []error
 
 		activityDefinitions := make(map[api.ActivityType]*api.ActivityDefinition)
@@ -213,6 +217,9 @@ func normalizeNamespace(namespace *string) error {
 //
 // The properties of the orchestration schema describe the fields of the manifest payload, which is injected into every
 // activity of the orchestration. The validation does not depend on the orchestration type.
+//
+// The activities must have passed api.OrchestrationDefinition.Validate, and activityDefinitions must have an entry for the
+// type of each of them.
 func validateActivitySchema(schema map[string]any, activities []api.Activity, activityDefinitions map[api.ActivityType]*api.ActivityDefinition) error {
 	schemaProperties, _ := schema["properties"].(map[string]any)
 

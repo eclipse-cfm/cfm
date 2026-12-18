@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,9 +182,64 @@ func TestCreateOrchestrationDefinition_EmptyActivities(t *testing.T) {
 
 	result, err := manager.CreateOrchestrationDefinition(ctx, orchestrationDef)
 
-	require.NoError(t, err, "CreateOrchestrationDefinition should succeed with empty activities")
-	assert.NotNil(t, result, "Result should not be nil")
-	assert.Equal(t, 0, len(result.Activities), "Should have 0 activities")
+	require.Error(t, err, "CreateOrchestrationDefinition should reject empty activities")
+	assert.True(t, types.IsClientError(err), "Error should be a ClientError")
+	assert.Nil(t, result, "Result should be nil on error")
+}
+
+func TestCreateOrchestrationDefinition_InvalidDefinitionRejected(t *testing.T) {
+	tests := []struct {
+		name       string
+		orchType   model.OrchestrationType
+		activities []api.Activity
+		wantMsg    string
+	}{
+		{
+			name:       "unknown dependency",
+			orchType:   testOrchestrationType,
+			activities: []api.Activity{{ID: "a", Type: "test-activity", DependsOn: []string{"does-not-exist"}}},
+			wantMsg:    "dependency not found: does-not-exist",
+		},
+		{
+			name:     "cycle",
+			orchType: testOrchestrationType,
+			activities: []api.Activity{
+				{ID: "a", Type: "test-activity", DependsOn: []string{"b"}},
+				{ID: "b", Type: "test-activity", DependsOn: []string{"a"}},
+			},
+			wantMsg: "cycle detected",
+		},
+		{
+			name:       "duplicate activity ID",
+			orchType:   testOrchestrationType,
+			activities: []api.Activity{{ID: "a", Type: "test-activity"}, {ID: "a", Type: "test-activity"}},
+			wantMsg:    "duplicate activity ID: a",
+		},
+		{
+			name:       "type too long",
+			orchType:   model.OrchestrationType(strings.Repeat("a", 300)),
+			activities: []api.Activity{{ID: "a", Type: "test-activity"}},
+			wantMsg:    "must be at most 247 characters",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := memorystore.NewDefinitionStore()
+			manager := definitionManager{trxContext: cstore.NoOpTransactionContext{}, store: store}
+			_, err := store.StoreActivityDefinition(ctx, &api.ActivityDefinition{Type: "test-activity"})
+			require.NoError(t, err)
+
+			_, err = manager.CreateOrchestrationDefinition(ctx, &api.OrchestrationDefinition{Type: tt.orchType, Activities: tt.activities})
+
+			require.Error(t, err)
+			assert.True(t, types.IsClientError(err))
+			assert.Contains(t, err.Error(), tt.wantMsg)
+			exists, err := store.ExistsOrchestrationDefinition(ctx, model.DefaultNamespace, tt.orchType)
+			require.NoError(t, err)
+			assert.False(t, exists, "an invalid definition must not be stored")
+		})
+	}
 }
 
 func TestCreateOrchestrationDefinition_StoreError(t *testing.T) {
@@ -199,10 +255,12 @@ func TestCreateOrchestrationDefinition_StoreError(t *testing.T) {
 		Type:       model.OrchestrationType("duplicate-orchestration"),
 		Active:     true,
 		Schema:     map[string]any{"type": "object"},
-		Activities: []api.Activity{},
+		Activities: []api.Activity{{ID: "activity-1", Type: "test-activity"}},
 	}
 
-	_, err := store.StoreOrchestrationDefinition(context.Background(), orchestrationDef)
+	_, err := store.StoreActivityDefinition(ctx, &api.ActivityDefinition{Type: "test-activity"})
+	require.NoError(t, err, "Failed to store activity definition")
+	_, err = store.StoreOrchestrationDefinition(context.Background(), orchestrationDef)
 	require.NoError(t, err, "First store should succeed")
 
 	// Attempt to store the same orchestration definition again

@@ -246,3 +246,25 @@ func TestCreateOrchestrationDefinition_RejectsInvalidCompensation(t *testing.T) 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Empty(t, dm.created)
 }
+
+func TestCreateOrchestrationDefinition_RejectsInvalidActivities(t *testing.T) {
+	bodies := map[string]string{
+		"invalid orchestration type": `{"activities":{"test deploy":[{"id":"a1","type":"test-activity"}]}}`,
+		"empty orchestration type":   `{"activities":{"":[{"id":"a1","type":"test-activity"}]}}`,
+		"type without activities":    `{"activities":{"test.deploy":[]}}`,
+		"type with null activities":  `{"activities":{"test.deploy":null}}`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			dm := &fakeDefinitionManager{}
+			claims := &cfmauth.Claims{Subject: "admin-1", Scopes: []string{scopePmAdmin}}
+			router := newClaimsRouter(NewHandler(nil, dm, nil, system.NoopMonitor{}), claims)
+
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/orchestration-definitions", strings.NewReader(body)))
+
+			assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Empty(t, dm.created)
+		})
+	}
+}
