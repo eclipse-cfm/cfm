@@ -642,8 +642,11 @@ type MockMessage struct {
 	AckCalls  int
 	TermCalls int
 	NakDelays []time.Duration
-	// Delivered is how often the message was delivered. Zero stands for a message without JetStream metadata.
+	// Delivered is how often the message was delivered.
 	Delivered uint64
+	// Revision is the KV revision of the update, which is the stream sequence of the message. A message with neither
+	// Delivered nor Revision set has no JetStream metadata.
+	Revision uint64
 }
 
 func NewMockMessage(data []byte) *MockMessage {
@@ -667,8 +670,8 @@ func (m *MockMessage) Term() error {
 }
 
 func (m *MockMessage) Metadata() (*jetstream.MsgMetadata, error) {
-	if m.Delivered == 0 {
+	if m.Delivered == 0 && m.Revision == 0 {
 		return nil, errors.New("no metadata")
 	}
-	return &jetstream.MsgMetadata{NumDelivered: m.Delivered}, nil
+	return &jetstream.MsgMetadata{NumDelivered: m.Delivered, Sequence: jetstream.SequencePair{Stream: m.Revision}}, nil
 }

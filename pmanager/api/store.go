@@ -92,6 +92,9 @@ type OrchestrationEntry struct {
 	CreatedTimestamp  time.Time               `json:"createdTimestamp"`
 	OrchestrationType model.OrchestrationType `json:"orchestrationType"`
 	DefinitionID      string                  `json:"definitionId"`
+	// Revision is the KV revision of the orchestration update that wrote the entry. The index watcher applies an update
+	// only if its revision is higher, since updates can arrive out of order. Zero means that the revision is unknown.
+	Revision uint64 `json:"revision"`
 }
 
 // GetID returns the key of the entry, which is made of the namespace and the ID of its orchestration, see

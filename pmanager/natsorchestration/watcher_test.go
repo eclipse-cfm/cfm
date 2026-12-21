@@ -75,6 +75,107 @@ func TestOnMessage_UpdateExistingEntry(t *testing.T) {
 	assert.Equal(t, api.OrchestrationStateCompleted, entry.State)
 }
 
+// An earlier revision of an orchestration that arrives after a later one, as a redelivered update does, does not move
+// the entry back to the earlier state
+func TestOnMessage_EarlierRevisionAfterLaterRevisionIsIgnored(t *testing.T) {
+	index := createTestStore(t)
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, &mocks.MockProvisionManager{}, &mocks.MockDefinitionManager{})
+
+	initialized := createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateInitialized)
+	running := initialized
+	running.State = api.OrchestrationStateRunning
+	running.StateTimestamp = initialized.StateTimestamp.Add(time.Second)
+
+	later := createNatsMsg(t, running)
+	later.Revision = 8
+	earlier := createNatsMsg(t, initialized)
+	earlier.Revision = 7
+
+	watcher.onMessage(later.Data, later)
+	watcher.onMessage(earlier.Data, earlier)
+
+	entry, err := index.FindByID(context.Background(), "default.orch-1")
+	require.NoError(t, err)
+	assert.Equal(t, api.OrchestrationStateRunning, entry.State)
+	assert.True(t, entry.StateTimestamp.Equal(running.StateTimestamp))
+	assert.Equal(t, uint64(8), entry.Revision)
+	assert.Equal(t, 1, earlier.AckCalls, "the earlier revision should be acknowledged, not redelivered")
+	assert.Zero(t, earlier.NakCalls)
+}
+
+// The same revision delivered again does not change the entry
+func TestOnMessage_SameRevisionIsIgnored(t *testing.T) {
+	index := createTestStore(t)
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, &mocks.MockProvisionManager{}, &mocks.MockDefinitionManager{})
+
+	running := createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning)
+	first := createNatsMsg(t, running)
+	first.Revision = 3
+	watcher.onMessage(first.Data, first)
+
+	// a different state with the same revision cannot come from the bucket; it shows that the revision decides
+	changed := running
+	changed.State = api.OrchestrationStateInitialized
+	changed.StateTimestamp = running.StateTimestamp.Add(time.Second)
+	again := createNatsMsg(t, changed)
+	again.Revision = 3
+	watcher.onMessage(again.Data, again)
+
+	entry, err := index.FindByID(context.Background(), "default.orch-1")
+	require.NoError(t, err)
+	assert.Equal(t, api.OrchestrationStateRunning, entry.State)
+	assert.Equal(t, uint64(3), entry.Revision)
+}
+
+// Revisions that arrive in order are all applied, and the entry records the revision of the last one
+func TestOnMessage_LaterRevisionIsApplied(t *testing.T) {
+	index := createTestStore(t)
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, &mocks.MockProvisionManager{}, &mocks.MockDefinitionManager{})
+
+	initialized := createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateInitialized)
+	running := initialized
+	running.State = api.OrchestrationStateRunning
+	running.StateTimestamp = initialized.StateTimestamp.Add(time.Second)
+
+	earlier := createNatsMsg(t, initialized)
+	earlier.Revision = 7
+	later := createNatsMsg(t, running)
+	later.Revision = 9
+
+	watcher.onMessage(earlier.Data, earlier)
+	entry, err := index.FindByID(context.Background(), "default.orch-1")
+	require.NoError(t, err)
+	assert.Equal(t, uint64(7), entry.Revision)
+
+	watcher.onMessage(later.Data, later)
+	entry, err = index.FindByID(context.Background(), "default.orch-1")
+	require.NoError(t, err)
+	assert.Equal(t, api.OrchestrationStateRunning, entry.State)
+	assert.Equal(t, uint64(9), entry.Revision)
+}
+
+// An entry written before revisions were recorded has no revision. The next update is applied, and records its revision.
+func TestOnMessage_EntryWithoutRevisionIsUpdated(t *testing.T) {
+	index := createTestStore(t)
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, &mocks.MockProvisionManager{}, &mocks.MockDefinitionManager{})
+
+	initialized := createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateInitialized)
+	_, err := index.Create(context.Background(), convertToEntry(initialized))
+	require.NoError(t, err)
+
+	running := initialized
+	running.State = api.OrchestrationStateRunning
+	running.StateTimestamp = initialized.StateTimestamp.Add(time.Second)
+	msg := createNatsMsg(t, running)
+	msg.Revision = 2
+	watcher.onMessage(msg.Data, msg)
+
+	entry, err := index.FindByID(context.Background(), "default.orch-1")
+	require.NoError(t, err)
+	assert.Equal(t, api.OrchestrationStateRunning, entry.State)
+	assert.Equal(t, uint64(2), entry.Revision)
+}
+
 // Handle malformed JSON gracefully
 func TestOnMessage_MalformedJSON(t *testing.T) {
 	index := createTestStore(t)
