@@ -66,6 +66,13 @@ func (r *namespaceRecorder) CreateOrchestrationDefinition(_ context.Context, def
 	return definition, nil
 }
 
+func (r *namespaceRecorder) CreateOrchestrationDefinitions(_ context.Context, definitions []*api.OrchestrationDefinition) ([]*api.OrchestrationDefinition, error) {
+	for _, definition := range definitions {
+		r.record(definition.Namespace)
+	}
+	return definitions, nil
+}
+
 func (r *namespaceRecorder) DeleteOrchestrationDefinition(_ context.Context, namespace string, _ string) error {
 	r.record(namespace)
 	return nil

@@ -277,6 +277,32 @@ func TestNewPostgresEntityStore_Create(t *testing.T) {
 	assert.Equal(t, "New Entity", created.Value)
 }
 
+// TestNewPostgresEntityStore_CreateDuplicate tests that creating an entity whose ID exists is a conflict
+func TestNewPostgresEntityStore_CreateDuplicate(t *testing.T) {
+	setupEntityTable(t)
+	defer CleanupTestData(t, testDB)
+
+	columnNames := []string{"id", "value", "version", "created_at", "metadata"}
+	estore := NewPostgresEntityStore("test_entities", columnNames, recordToEntity, entityToRecord, *createBuilder())
+	ctx := context.Background()
+
+	create := func() error {
+		tx, err := testDB.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		_, err = estore.Create(context.WithValue(ctx, SQLTransactionKey, tx), &testEntity{ID: "duplicate-entity", Value: "v", Version: 1, CreatedAt: time.Now()})
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	require.NoError(t, create())
+
+	err := create()
+
+	require.ErrorIs(t, err, types.ErrConflict)
+}
+
 // TestNewPostgresEntityStore_Update tests updating an entity
 func TestNewPostgresEntityStore_Update(t *testing.T) {
 	setupEntityTable(t)

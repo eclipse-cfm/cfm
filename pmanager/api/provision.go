@@ -169,14 +169,19 @@ type ActivityContext interface {
 // DefinitionManager manages the orchestration and activity definitions of each namespace. An orchestration definition
 // can only use the activity definitions of its own namespace. An empty namespace is model.DefaultNamespace.
 type DefinitionManager interface {
-	// CreateOrchestrationDefinition stores the definition in its namespace
+	// CreateOrchestrationDefinition stores the definition in its namespace. It returns types.ErrConflict if a definition
+	// of the same namespace and type exists.
 	CreateOrchestrationDefinition(ctx context.Context, definition *OrchestrationDefinition) (*OrchestrationDefinition, error)
+	// CreateOrchestrationDefinitions stores the definitions, for example those of one orchestration template, in one
+	// transaction: either all of them are stored or none is. It returns types.ErrConflict if one of them exists.
+	CreateOrchestrationDefinitions(ctx context.Context, definitions []*OrchestrationDefinition) ([]*OrchestrationDefinition, error)
 	DeleteOrchestrationDefinition(ctx context.Context, namespace string, templateRef string) error
 	GetOrchestrationDefinitions(ctx context.Context, namespace string) ([]OrchestrationDefinition, error)
 	GetOrchestrationDefinitionsByTemplate(ctx context.Context, namespace string, templateRef string) ([]OrchestrationDefinition, error)
 	QueryOrchestrationDefinitions(ctx context.Context, namespace string, predicate query.Predicate) ([]OrchestrationDefinition, error)
 
-	// CreateActivityDefinition stores the definition in its namespace
+	// CreateActivityDefinition stores the definition in its namespace. It returns types.ErrConflict if a definition of
+	// the same namespace and type exists.
 	CreateActivityDefinition(ctx context.Context, definition *ActivityDefinition) (*ActivityDefinition, error)
 	DeleteActivityDefinition(ctx context.Context, namespace string, atype ActivityType) error
 	GetActivityDefinitions(ctx context.Context, namespace string) ([]ActivityDefinition, error)
