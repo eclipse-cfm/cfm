@@ -104,7 +104,7 @@ func TestNewServer_Defaults(t *testing.T) {
 	assert.Equal(t, DefaultReadHeaderTimeout, server.ReadHeaderTimeout)
 	assert.Equal(t, DefaultReadTimeout, server.ReadTimeout)
 	assert.Equal(t, DefaultIdleTimeout, server.IdleTimeout)
-	assert.Zero(t, server.WriteTimeout, "responses of the query endpoints are streamed and must not be cut off")
+	assert.Equal(t, DefaultWriteTimeout, server.WriteTimeout)
 	assert.Equal(t, MaxHeaderBytes, server.MaxHeaderBytes)
 	assert.Nil(t, server.TLSConfig, "TLS is off unless a certificate is configured")
 }
@@ -113,6 +113,7 @@ func TestNewServer_ConfiguredTimeouts(t *testing.T) {
 	config := viper.New()
 	config.Set(ReadHeaderTimeoutKey, "3s")
 	config.Set(ReadTimeoutKey, "45s")
+	config.Set(WriteTimeoutKey, "90s")
 	config.Set(IdleTimeoutKey, "5m")
 
 	server, err := newServer(config, ":8181", http.NotFoundHandler())
@@ -120,11 +121,52 @@ func TestNewServer_ConfiguredTimeouts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3*time.Second, server.ReadHeaderTimeout)
 	assert.Equal(t, 45*time.Second, server.ReadTimeout)
+	assert.Equal(t, 90*time.Second, server.WriteTimeout)
 	assert.Equal(t, 5*time.Minute, server.IdleTimeout)
 }
 
+// A client that stops reading a streamed response cannot keep the handler writing past the write timeout
+func TestNewServer_WriteTimeoutEndsAStalledResponse(t *testing.T) {
+	config := viper.New()
+	config.Set(WriteTimeoutKey, "200ms")
+	writeErr := make(chan error, 1)
+	server, err := newServer(config, "127.0.0.1:0", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		chunk := make([]byte, 64<<10)
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := w.Write(chunk); err != nil {
+				writeErr <- err
+				return
+			}
+			w.(http.Flusher).Flush()
+			time.Sleep(10 * time.Millisecond)
+		}
+		writeErr <- nil
+	}))
+	require.NoError(t, err)
+
+	listener, err := net.Listen("tcp", server.Addr)
+	require.NoError(t, err)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	// send a request and never read the response
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	_, err = conn.Write([]byte("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+	require.NoError(t, err)
+
+	select {
+	case err := <-writeErr:
+		require.Error(t, err, "the handler kept writing for the whole test")
+	case <-time.After(15 * time.Second):
+		t.Fatal("the handler did not finish")
+	}
+}
+
 func TestNewServer_InvalidTimeouts(t *testing.T) {
-	for _, key := range []string{ReadHeaderTimeoutKey, ReadTimeoutKey, IdleTimeoutKey} {
+	for _, key := range []string{ReadHeaderTimeoutKey, ReadTimeoutKey, WriteTimeoutKey, IdleTimeoutKey} {
 		for _, value := range []string{"soon", "10", "0s", "-5s"} {
 			t.Run(key+"="+value, func(t *testing.T) {
 				config := viper.New()

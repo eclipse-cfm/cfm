@@ -93,24 +93,34 @@ an unclosed string value are errors, they are not skipped.
 
 ### Paging
 
-The body of a query request can carry `offset` and `limit` next to the predicate:
+The body of a query request can carry `offset`, `limit` and `count` next to the predicate:
 
-| Field    | Range      | Meaning                                                                    |
-|----------|------------|----------------------------------------------------------------------------|
-| `offset` | 0 or more  | The number of matching entities to skip. A missing value means 0           |
-| `limit`  | 0 to 10000 | The largest number of entities to return. 0 or a missing value means 10000 |
+| Field    | Range         | Meaning                                                                  |
+|----------|---------------|--------------------------------------------------------------------------|
+| `offset` | 0 or more     | The number of matching entities to skip. A missing value means 0         |
+| `limit`  | 0 to 10000    | The largest number of entities to return. 0 or a missing value means 100 |
+| `count`  | true or false | Whether to count all matching entities. A missing value means false      |
 
 A value outside its range is rejected with `400 Bad Request`, it is not corrected. This includes a `limit` above
-10000 (`model.MaxQueryLimit`), so one request never returns more than that number of entities. The `X-Total-Count`
-header of the response carries the number of all matching entities, and the `Link` header the offsets of the
-neighbouring pages. To read another page, the caller sends the request again with that offset in the body.
+10000 (`model.MaxQueryLimit`), so one request never returns more than that number of entities. A request without a
+limit returns at most 100 entities (`model.DefaultQueryLimit`).
+
+Counting takes a second pass over the matching entities, so the server only counts when the request sets `count` to
+`true`. The `X-Total-Count` header of the response then carries the number of all matching entities, and the `Link`
+header the offsets of the neighbouring pages, including the next and the last one. Without `count`, there is no
+`X-Total-Count` header, and the `Link` header names only the page itself, the previous and the first page: a caller
+that reads all pages requests the next offset as long as a page is full. To read another page, the caller sends the
+request again with that offset in the body.
+
+Pages are read with an offset, so the database still reads the entities before the offset. A query for a page far from
+the start takes longer than one for the first page.
 
 The query endpoints parse the predicate before they start the database transaction, so a rejected request does not
 take a connection from the pool.
 
-The entities are streamed while they are read from the database. An error before the first entity is sent is answered
-with an error status. After that the status `200 OK` is already sent, so the server aborts the connection and does not
-close the JSON array. A caller must treat a failed transfer as a failed query, and not use the entities it received.
+The entities are streamed while they are read from the database. The response is flushed with the first entity and
+then every 100 entities. An error before the first entity is sent is answered with an error status. After that the
+status `200 OK` is already sent, so the server aborts the connection and does not close the JSON array. A caller must treat a failed transfer as a failed query, and not use the entities it received.
 
 ### Example Queries
 

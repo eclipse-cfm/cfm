@@ -455,3 +455,65 @@ func cleanupOrchestrationEntryTestData(t *testing.T, db *sql.DB) {
 	_, err := db.Exec("DROP TABLE IF EXISTS orchestration_entries CASCADE")
 	require.NoError(t, err)
 }
+
+// The fields that queries commonly filter on are indexed together with the namespace
+func TestOrchestrationEntriesTable_IndexesQueryFields(t *testing.T) {
+	setupOrchestrationEntryTable(t, testDB)
+	defer cleanupOrchestrationEntryTestData(t, testDB)
+
+	rows, err := testDB.Query("SELECT indexdef FROM pg_indexes WHERE tablename = 'orchestration_entries'")
+	require.NoError(t, err)
+	defer rows.Close()
+	var definitions []string
+	for rows.Next() {
+		var definition string
+		require.NoError(t, rows.Scan(&definition))
+		definitions = append(definitions, definition)
+	}
+	require.NoError(t, rows.Err())
+
+	for _, columns := range []string{"(namespace, correlation_id)", "(namespace, definition_id)", "(namespace, state)"} {
+		found := false
+		for _, definition := range definitions {
+			if strings.HasSuffix(definition, columns) {
+				found = true
+			}
+		}
+		assert.True(t, found, "no index on %s in %v", columns, definitions)
+	}
+
+	// creating the table again, as on every start, keeps the indexes
+	setupOrchestrationEntryTable(t, testDB)
+}
+
+// A predicate can name the definition ID as it is named in the API
+func TestNewOrchestrationEntryStore_SearchByDefinitionIDPredicate(t *testing.T) {
+	setupOrchestrationEntryTable(t, testDB)
+	defer cleanupOrchestrationEntryTestData(t, testDB)
+
+	for _, entry := range []*api.OrchestrationEntry{
+		{ID: "orch-def-1", Version: 1, CorrelationID: "c1", DefinitionID: "definition-001", StateTimestamp: time.Now(), CreatedTimestamp: time.Now()},
+		{ID: "orch-def-2", Version: 1, CorrelationID: "c2", DefinitionID: "definition-002", StateTimestamp: time.Now(), CreatedTimestamp: time.Now()},
+	} {
+		_, err := testDB.Exec(
+			"INSERT INTO orchestration_entries (id, orchestration_id, version, correlation_id, definition_id, state, state_timestamp, created_timestamp, orchestration_type) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+			entry.GetID(), entry.ID, entry.Version, entry.CorrelationID, entry.DefinitionID, entry.State, entry.StateTimestamp, entry.CreatedTimestamp, entry.OrchestrationType)
+		require.NoError(t, err)
+	}
+
+	ctx := context.Background()
+	tx, err := testDB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	txCtx := context.WithValue(ctx, sqlstore.SQLTransactionKey, tx)
+
+	predicate, err := query.ParsePredicate("definitionId = 'definition-002'")
+	require.NoError(t, err)
+
+	var ids []string
+	for entry, err := range newOrchestrationEntryStore().FindByPredicatePaginated(txCtx, predicate, store.PaginationOptions{}) {
+		require.NoError(t, err)
+		ids = append(ids, entry.ID)
+	}
+	assert.Equal(t, []string{"orch-def-2"}, ids)
+}

@@ -46,15 +46,19 @@ const (
 	ReadHeaderTimeoutKey = "http.readHeaderTimeout"
 	// ReadTimeoutKey is how long a client may take to send a whole request, headers and body.
 	ReadTimeoutKey = "http.readTimeout"
+	// WriteTimeoutKey is how long the server may take to answer a request, counted from the end of its headers.
+	WriteTimeoutKey = "http.writeTimeout"
 	// IdleTimeoutKey is how long a keep-alive connection may stay open without a request.
 	IdleTimeoutKey = "http.idleTimeout"
 )
 
 // Defaults of the HTTP server. The timeouts bound how long a client can hold a connection without sending a complete
-// request, so that slow or stalled clients cannot exhaust the server's connections.
+// request or without reading the response, so that slow or stalled clients cannot exhaust the server's connections.
+// The write timeout also counts the time the client takes to send the body, so it is longer than the read timeout.
 const (
 	DefaultReadHeaderTimeout = 10 * time.Second
 	DefaultReadTimeout       = time.Minute
+	DefaultWriteTimeout      = 2 * time.Minute
 	DefaultIdleTimeout       = 2 * time.Minute
 	// MaxHeaderBytes limits the size of the request line and headers of a request.
 	MaxHeaderBytes = 64 << 10
@@ -121,8 +125,11 @@ func (r *RouterServiceAssembly) Start(ctx *system.StartContext) error {
 	return nil
 }
 
-// newServer returns the HTTP server for the handler, configured from config. The server has no write timeout, because
-// the query endpoints stream their results and a response may take as long as its client reads it.
+// newServer returns the HTTP server for the handler, configured from config.
+//
+// The query endpoints stream their results while they read them in a database transaction, so a client that reads
+// slowly keeps a connection of the database pool. The write timeout bounds that time: once it has passed, the writes
+// of the response fail, the stream is aborted and the transaction ends.
 func newServer(config *viper.Viper, addr string, handler http.Handler) (*http.Server, error) {
 	server := &http.Server{
 		Addr:           addr,
@@ -137,6 +144,7 @@ func newServer(config *viper.Viper, addr string, handler http.Handler) (*http.Se
 	}{
 		{ReadHeaderTimeoutKey, DefaultReadHeaderTimeout, &server.ReadHeaderTimeout},
 		{ReadTimeoutKey, DefaultReadTimeout, &server.ReadTimeout},
+		{WriteTimeoutKey, DefaultWriteTimeout, &server.WriteTimeout},
 		{IdleTimeoutKey, DefaultIdleTimeout, &server.IdleTimeout},
 	}
 	for _, timeout := range timeouts {

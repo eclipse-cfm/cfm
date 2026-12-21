@@ -61,12 +61,10 @@ type streamScenario struct {
 // streamEndpoints are the functions that stream entities, each called with a valid request.
 var streamEndpoints = map[string]func(h *HttpHandler, w http.ResponseWriter, req *http.Request, s *streamScenario){
 	"query": func(h *HttpHandler, w http.ResponseWriter, req *http.Request, s *streamScenario) {
-		queryReq := httptest.NewRequest(http.MethodPost, "/things", strings.NewReader(`{"predicate": "true"}`)).WithContext(req.Context())
-		QueryEntities[any](h, w, queryReq, "/things",
-			func(context.Context, query.Predicate) (int64, error) { return int64(len(s.entities)), s.countErr },
-			func(context.Context, query.Predicate, store.PaginationOptions) iter.Seq2[any, error] { return s.stream },
-			func(entity any) any { return entity },
-			&s.trx)
+		queryThings(h, w, req, s, `{"predicate": "true", "count": true}`)
+	},
+	"query without count": func(h *HttpHandler, w http.ResponseWriter, req *http.Request, s *streamScenario) {
+		queryThings(h, w, req, s, `{"predicate": "true"}`)
 	},
 	"list": func(h *HttpHandler, w http.ResponseWriter, req *http.Request, s *streamScenario) {
 		listReq := httptest.NewRequest(http.MethodGet, "/things", nil).WithContext(req.Context())
@@ -76,6 +74,20 @@ var streamEndpoints = map[string]func(h *HttpHandler, w http.ResponseWriter, req
 			func(entity any) any { return entity },
 			&s.trx)
 	},
+}
+
+// counted tells whether the endpoint counts the entities
+func counted(endpoint string) bool {
+	return endpoint != "query without count"
+}
+
+func queryThings(h *HttpHandler, w http.ResponseWriter, req *http.Request, s *streamScenario, body string) {
+	queryReq := httptest.NewRequest(http.MethodPost, "/things", strings.NewReader(body)).WithContext(req.Context())
+	QueryEntities[any](h, w, queryReq, "/things",
+		func(context.Context, query.Predicate) (int64, error) { return int64(len(s.entities)), s.countErr },
+		func(context.Context, query.Predicate, store.PaginationOptions) iter.Seq2[any, error] { return s.stream },
+		func(entity any) any { return entity },
+		&s.trx)
 }
 
 func (s *streamScenario) stream(yield func(any, error) bool) {
@@ -129,7 +141,7 @@ func TestStreamEntities_Success(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 				assert.Equal(t, "application/json", response.Header.Get("Content-Type"))
-				assert.NotEmpty(t, response.Header.Get("X-Total-Count"))
+				assert.Equal(t, counted(endpoint), response.Header.Get("X-Total-Count") != "")
 				assert.NotEmpty(t, response.Header.Get("Link"))
 				assert.Equal(t, tc.body, body)
 			})
@@ -153,6 +165,9 @@ func TestStreamEntities_FailsBeforeTheFirstEntity(t *testing.T) {
 	}
 	for endpoint := range streamEndpoints {
 		for name, tc := range tests {
+			if tc.scenario.countErr != nil && !counted(endpoint) {
+				continue
+			}
 			t.Run(endpoint+"/"+name, func(t *testing.T) {
 				s := tc.scenario
 
@@ -193,7 +208,7 @@ func TestStreamEntities_FailsInTheMiddleOfTheStream(t *testing.T) {
 
 				assert.Equal(t, http.StatusOK, response.StatusCode, "the status was sent before the error")
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-				assert.Contains(t, body, `"two"`)
+				assert.Contains(t, body, `"one"`, "the first entity is flushed with the status")
 				assert.NotContains(t, body, "four")
 				assert.False(t, json.Valid([]byte(body)), "the part that was received must not be a valid array: %s", body)
 				if tc.operationErr {
@@ -201,6 +216,47 @@ func TestStreamEntities_FailsInTheMiddleOfTheStream(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The response is only flushed every streamFlushInterval entities. An error between two flushes still aborts the
+// connection, and the part that was received is no valid array
+func TestStreamEntities_FailsBetweenTwoFlushes(t *testing.T) {
+	entities := make([]any, streamFlushInterval+streamFlushInterval/2)
+	for i := range entities {
+		entities[i] = i
+	}
+	for endpoint := range streamEndpoints {
+		t.Run(endpoint, func(t *testing.T) {
+			s := &streamScenario{entities: entities, streamErr: errors.New("connection lost")}
+
+			response, body, err := s.get(t, endpoint)
+
+			assert.Equal(t, http.StatusOK, response.StatusCode, "the status was sent with the first entity")
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			assert.False(t, json.Valid([]byte(body)), "the part that was received must not be a valid array")
+		})
+	}
+}
+
+// More entities than one flush interval are streamed in one valid array
+func TestStreamEntities_StreamsAcrossFlushes(t *testing.T) {
+	entities := make([]any, 2*streamFlushInterval+1)
+	for i := range entities {
+		entities[i] = i
+	}
+	for endpoint := range streamEndpoints {
+		t.Run(endpoint, func(t *testing.T) {
+			s := &streamScenario{entities: entities}
+
+			response, body, err := s.get(t, endpoint)
+
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, response.StatusCode)
+			var received []int
+			require.NoError(t, json.Unmarshal([]byte(body), &received))
+			assert.Len(t, received, len(entities))
+		})
 	}
 }
 

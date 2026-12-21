@@ -674,8 +674,12 @@
           "predicate"
         ],
         "properties": {
+          "count": {
+            "description": "Whether to count all matching entities. The number is returned in the X-Total-Count header, and the Link header then also names the next and the last page",
+            "type": "boolean"
+          },
           "limit": {
-            "description": "The largest number of entities to return. 0 or a missing value means 10000",
+            "description": "The largest number of entities to return. 0 or a missing value means 100",
             "type": "integer",
             "format": "int64",
             "maximum": 10000,

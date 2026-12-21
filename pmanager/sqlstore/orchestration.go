@@ -30,6 +30,7 @@ func newOrchestrationEntryStore() store.EntityStore[*api.OrchestrationEntry] {
 		// orchestration uses the orchestration_id column
 		WithFieldMappings(map[string]string{"id": "orchestration_id",
 			"correlationId":     "correlation_id",
+			"definitionId":      "definition_id",
 			"DefinitionID":      "definition_id",
 			"stateTimestamp":    "state_timestamp",
 			"createdTimestamp":  "created_timestamp",

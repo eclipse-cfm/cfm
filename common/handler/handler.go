@@ -269,26 +269,14 @@ func (h HttpHandler) ExtractPathVariable(w http.ResponseWriter, req *http.Reques
 }
 
 func (h HttpHandler) WriteLinkHeaders(w http.ResponseWriter, path string, offset int64, limit int64, totalCount int64) {
-	var links []string
-	selfLink := fmt.Sprintf("<%s?offset=%d&limit=%d>; rel=\"self\"", path, offset, limit)
-	links = append(links, selfLink)
+	links := []string{selfLink(path, offset, limit)}
 
 	if offset+limit < totalCount {
 		nextLink := fmt.Sprintf("<%s?offset=%d&limit=%d>; rel=\"next\"", path, offset+limit, limit)
 		links = append(links, nextLink)
 	}
 
-	if offset > 0 {
-		prevOffset := offset - limit
-		if prevOffset < 0 {
-			prevOffset = 0
-		}
-		prevLink := fmt.Sprintf("<%s?offset=%d&limit=%d>; rel=\"prev\"", path, prevOffset, limit)
-		links = append(links, prevLink)
-	}
-
-	firstLink := fmt.Sprintf("<%s?offset=0&limit=%d>; rel=\"first\"", path, limit)
-	links = append(links, firstLink)
+	links = append(links, prevAndFirstLinks(path, offset, limit)...)
 
 	if limit > 0 {
 		lastOffset := ((totalCount - 1) / limit) * limit
@@ -301,6 +289,30 @@ func (h HttpHandler) WriteLinkHeaders(w http.ResponseWriter, path string, offset
 
 	w.Header().Set("Link", strings.Join(links, ", "))
 	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", totalCount))
+}
+
+// writeUncountedLinkHeaders writes the links of a page whose entities were not counted. Without the count, the next
+// and the last page are not known: a caller reads the next page as long as a page is full.
+func writeUncountedLinkHeaders(w http.ResponseWriter, path string, offset int64, limit int64) {
+	links := append([]string{selfLink(path, offset, limit)}, prevAndFirstLinks(path, offset, limit)...)
+	w.Header().Set("Link", strings.Join(links, ", "))
+}
+
+func selfLink(path string, offset int64, limit int64) string {
+	return fmt.Sprintf("<%s?offset=%d&limit=%d>; rel=\"self\"", path, offset, limit)
+}
+
+// prevAndFirstLinks returns the links to the previous page, if there is one, and to the first page.
+func prevAndFirstLinks(path string, offset int64, limit int64) []string {
+	var links []string
+	if offset > 0 {
+		prevOffset := offset - limit
+		if prevOffset < 0 {
+			prevOffset = 0
+		}
+		links = append(links, fmt.Sprintf("<%s?offset=%d&limit=%d>; rel=\"prev\"", path, prevOffset, limit))
+	}
+	return append(links, fmt.Sprintf("<%s?offset=0&limit=%d>; rel=\"first\"", path, limit))
 }
 
 func QueryEntities[T any](
@@ -328,7 +340,7 @@ func QueryEntities[T any](
 	offset := queryMessage.Offset
 	limit := queryMessage.Limit
 	if limit == 0 {
-		limit = model.MaxQueryLimit
+		limit = model.DefaultQueryLimit
 	}
 
 	predicate, err := query.ParsePredicate(queryMessage.Predicate)
@@ -337,8 +349,14 @@ func QueryEntities[T any](
 		return
 	}
 
+	// Counting is a second pass over the matching entities, so it is only done when the caller asks for it
+	var count func(ctx context.Context) (int64, error)
+	if queryMessage.Count {
+		count = func(ctx context.Context) (int64, error) { return countFn(ctx, predicate) }
+	}
+
 	streamEntities(h, w, req, path, store.PaginationOptions{Offset: offset, Limit: limit},
-		func(ctx context.Context) (int64, error) { return countFn(ctx, predicate) },
+		count,
 		func(ctx context.Context, options store.PaginationOptions) iter.Seq2[T, error] {
 			return queryFn(ctx, predicate, options)
 		},
@@ -382,6 +400,9 @@ func ListEntities[T any](
 	streamEntities(h, w, req, path, options, countFn, listFn, transformFn, txContext)
 }
 
+// streamFlushInterval is the number of entities that streamEntities writes between two flushes of the response.
+const streamFlushInterval = 100
+
 // streamEntities reads the entities in a transaction and writes them to the response as a JSON array while they are
 // read.
 //
@@ -389,6 +410,12 @@ func ListEntities[T any](
 // status. After that the status cannot be changed anymore. An error then aborts the connection by panicking with
 // http.ErrAbortHandler, so that the client sees a failed transfer and not a valid but incomplete array. For the same
 // reason the array is only closed after the transaction has ended without an error.
+//
+// A nil countFn skips the count: the response then has no X-Total-Count header, and its Link header names neither the
+// next nor the last page.
+//
+// The response is flushed after the first entity, so that the status is sent with it, and then every
+// streamFlushInterval entities.
 func streamEntities[T any](
 	h *HttpHandler,
 	w http.ResponseWriter,
@@ -405,18 +432,25 @@ func streamEntities[T any](
 	// start sends the status and the headers, and opens the array
 	start := func() error {
 		started = true
-		h.WriteLinkHeaders(w, path, options.Offset, options.Limit, totalCount)
+		if countFn != nil {
+			h.WriteLinkHeaders(w, path, options.Offset, options.Limit, totalCount)
+		} else {
+			writeUncountedLinkHeaders(w, path, options.Offset, options.Limit)
+		}
 		h.OK(w)
 		_, err := w.Write([]byte("["))
 		return err
 	}
 
 	err := txContext.Execute(req.Context(), func(ctx context.Context) error {
-		var err error
-		if totalCount, err = countFn(ctx); err != nil {
-			return err
+		if countFn != nil {
+			var err error
+			if totalCount, err = countFn(ctx); err != nil {
+				return err
+			}
 		}
 
+		written := 0
 		for entity, err := range listFn(ctx, options) {
 			if err != nil {
 				return fmt.Errorf("failed to read entities: %w", err)
@@ -439,9 +473,12 @@ func streamEntities[T any](
 				return fmt.Errorf("failed to write response: %w", err)
 			}
 
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
+			if written%streamFlushInterval == 0 {
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
 			}
+			written++
 		}
 		return nil
 	})
