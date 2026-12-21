@@ -54,10 +54,12 @@ type DefinitionStore interface {
 	// ExistsActivityDefinition returns true if an ActivityDefinition exists for the given namespace and type.
 	ExistsActivityDefinition(ctx context.Context, namespace string, activityType ActivityType) (bool, error)
 
-	// StoreOrchestrationDefinition saves or updates an OrchestrationDefinition in the namespace of the definition
+	// StoreOrchestrationDefinition creates an OrchestrationDefinition in the namespace of the definition. It returns
+	// types.ErrConflict if a definition of the same namespace and type exists, and never replaces it.
 	StoreOrchestrationDefinition(ctx context.Context, definition *OrchestrationDefinition) (*OrchestrationDefinition, error)
 
-	// StoreActivityDefinition saves or updates an ActivityDefinition in the namespace of the definition
+	// StoreActivityDefinition creates an ActivityDefinition in the namespace of the definition. It returns
+	// types.ErrConflict if a definition of the same namespace and type exists, and never replaces it.
 	StoreActivityDefinition(ctx context.Context, definition *ActivityDefinition) (*ActivityDefinition, error)
 
 	// DeleteOrchestrationDefinition removes the OrchestrationDefinition for the given namespace and type, returning true

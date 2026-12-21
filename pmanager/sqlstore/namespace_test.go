@@ -101,14 +101,6 @@ func TestPostgresDefinitionStore_SameTypeInTwoNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"test.deploy"}, references)
 
-	// an update only changes the definition of its namespace
-	secondDefinition.Description = "updated"
-	_, err = store.StoreOrchestrationDefinition(ctx, secondDefinition)
-	require.NoError(t, err)
-	defaultDefinition, err = store.FindOrchestrationDefinition(ctx, "", "test.deploy")
-	require.NoError(t, err)
-	assert.Equal(t, "orchestration ", defaultDefinition.Description)
-
 	// a delete only removes the definition of its namespace
 	deleted, err := store.DeleteOrchestrationDefinition(ctx, "second", "test.deploy")
 	require.NoError(t, err)

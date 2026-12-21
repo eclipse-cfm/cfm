@@ -162,47 +162,21 @@ func (p *PostgresDefinitionStore) ExistsActivityDefinition(
 	return p.activityStore.Exists(ctx, api.DefinitionKey(namespace, activityType.String()))
 }
 
-// StoreOrchestrationDefinition saves or updates an OrchestrationDefinition
+// StoreOrchestrationDefinition creates an OrchestrationDefinition. It returns types.ErrConflict if a definition of the
+// same namespace and type exists.
 func (p *PostgresDefinitionStore) StoreOrchestrationDefinition(
 	ctx context.Context,
 	definition *api.OrchestrationDefinition,
 ) (*api.OrchestrationDefinition, error) {
-	// Check if it exists
-	exists, err := p.orchestrationStore.Exists(ctx, definition.GetID())
-	if err != nil {
-		return nil, err
-	}
-
-	if exists {
-		err = p.orchestrationStore.Update(ctx, definition)
-		if err != nil {
-			return nil, err
-		}
-		return p.orchestrationStore.FindByID(ctx, definition.GetID())
-	}
-
 	return p.orchestrationStore.Create(ctx, definition)
 }
 
-// StoreActivityDefinition saves or updates an ActivityDefinition
+// StoreActivityDefinition creates an ActivityDefinition. It returns types.ErrConflict if a definition of the same
+// namespace and type exists.
 func (p *PostgresDefinitionStore) StoreActivityDefinition(
 	ctx context.Context,
 	definition *api.ActivityDefinition,
 ) (*api.ActivityDefinition, error) {
-	// Check if it exists
-	exists, err := p.activityStore.Exists(ctx, definition.GetID())
-	if err != nil {
-		return nil, err
-	}
-
-	if exists {
-		err = p.activityStore.Update(ctx, definition)
-		if err != nil {
-			return nil, err
-		}
-		return p.activityStore.FindByID(ctx, definition.GetID())
-	}
-
 	return p.activityStore.Create(ctx, definition)
 }
 

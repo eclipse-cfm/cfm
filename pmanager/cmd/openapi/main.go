@@ -120,6 +120,8 @@ func generateActivityDefinitionEndpoints(r spec.Generator) {
 		option.Description("Create a new Activity Definition"),
 		option.Request(v1alpha1.ActivityDefinitionDto{}),
 		option.Response(http.StatusCreated, nil),
+		option.Response(http.StatusConflict, nil, option.ContentDescription("An Activity Definition of the same "+
+			"type exists. It is not replaced.")),
 	)
 
 	activity.Delete("/{type}",
@@ -149,9 +151,12 @@ func generateOrchestrationDefinitionEndpoints(r spec.Generator) {
 	orchestration.Post("",
 		option.Summary("Create Orchestration Definition(s) from an OrchestrationTemplate"),
 		option.Description("Create Orchestration Definition(s) from an OrchestrationTemplate. The `id` field of "+
-			"the response contains a unique identifier (_template ID_ or _template-ref_), by which the generated Orchestration Definitions are referenced."),
+			"the response contains a unique identifier (_template ID_ or _template-ref_), by which the generated Orchestration Definitions are referenced. "+
+			"Either all Orchestration Definitions of the template are created or none is."),
 		option.Request(v1alpha1.OrchestrationTemplate{}),
 		option.Response(http.StatusCreated, v1alpha1.IDResponse{}),
+		option.Response(http.StatusConflict, nil, option.ContentDescription("An Orchestration Definition of one "+
+			"of the orchestration types of the template exists. Nothing is created, and existing definitions are not replaced.")),
 	)
 
 	orchestration.Delete("/{templateRef}",

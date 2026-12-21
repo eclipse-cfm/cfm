@@ -30,12 +30,22 @@ import (
 // 22001 for a string that is too long for its column.
 const dataExceptionClass = "22"
 
+// uniqueViolation is the SQLSTATE code that Postgres reports when a row with the same key already exists.
+const uniqueViolation = "23505"
+
 // writeError classifies the error of an insert or an update. A value that the database rejects is reported as
 // types.ErrInvalidInput: the same entity fails in the same way every time, so that callers can tell it from a failure
-// that is worth a retry, such as a lost connection.
+// that is worth a retry, such as a lost connection. A row with the same key is reported as types.ErrConflict, for
+// example when two transactions create the same entity at the same time.
 func writeError(err error) error {
 	var pqErr *pq.Error
-	if errors.As(err, &pqErr) && strings.HasPrefix(string(pqErr.Code), dataExceptionClass) {
+	if !errors.As(err, &pqErr) {
+		return err
+	}
+	switch {
+	case string(pqErr.Code) == uniqueViolation:
+		return fmt.Errorf("%w: %w", types.ErrConflict, err)
+	case strings.HasPrefix(string(pqErr.Code), dataExceptionClass):
 		return fmt.Errorf("%w: %w", types.ErrInvalidInput, err)
 	}
 	return err

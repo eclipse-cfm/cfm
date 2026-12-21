@@ -247,11 +247,17 @@ func TestCreateOrchestration_RejectsInvalidIDs(t *testing.T) {
 type fakeDefinitionManager struct {
 	api.DefinitionManager
 	created []*api.OrchestrationDefinition
+	calls   int
+	err     error
 }
 
-func (f *fakeDefinitionManager) CreateOrchestrationDefinition(_ context.Context, definition *api.OrchestrationDefinition) (*api.OrchestrationDefinition, error) {
-	f.created = append(f.created, definition)
-	return definition, nil
+func (f *fakeDefinitionManager) CreateOrchestrationDefinitions(_ context.Context, definitions []*api.OrchestrationDefinition) ([]*api.OrchestrationDefinition, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.created = append(f.created, definitions...)
+	return definitions, nil
 }
 
 func createOrchestrationDefinitionRequest(compensation string) *http.Request {
@@ -271,6 +277,7 @@ func TestCreateOrchestrationDefinition_SetsCompensationType(t *testing.T) {
 	router.ServeHTTP(w, createOrchestrationDefinitionRequest(`,"compensation":{"test.deploy":"test.rollback"}`))
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.Equal(t, 1, dm.calls, "the definitions of a template are created in one call")
 	require.Len(t, dm.created, 2)
 	for _, definition := range dm.created {
 		if definition.Type == "test.deploy" {
@@ -294,6 +301,17 @@ func TestCreateOrchestrationDefinition_WithoutCompensation(t *testing.T) {
 	for _, definition := range dm.created {
 		assert.Empty(t, definition.CompensationType)
 	}
+}
+
+func TestCreateOrchestrationDefinition_Conflict(t *testing.T) {
+	dm := &fakeDefinitionManager{err: fmt.Errorf("definition exists: %w", types.ErrConflict)}
+	claims := &cfmauth.Claims{Subject: "admin-1", Scopes: []string{scopePmAdmin}}
+	router := newClaimsRouter(NewHandler(nil, dm, nil, system.NoopMonitor{}), claims)
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, createOrchestrationDefinitionRequest(""))
+
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 }
 
 func TestCreateOrchestrationDefinition_RejectsInvalidCompensation(t *testing.T) {

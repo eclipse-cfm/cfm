@@ -32,46 +32,99 @@ type definitionManager struct {
 	orchestrationStore store.EntityStore[*api.OrchestrationEntry]
 }
 
+// NewDefinitionManager returns the api.DefinitionManager that keeps its definitions in the given store. The
+// orchestration store is used to refuse deleting a definition that has orchestrations.
+func NewDefinitionManager(
+	trxContext store.TransactionContext,
+	definitionStore api.DefinitionStore,
+	orchestrationStore store.EntityStore[*api.OrchestrationEntry]) api.DefinitionManager {
+	return definitionManager{trxContext: trxContext, store: definitionStore, orchestrationStore: orchestrationStore}
+}
+
 func (d definitionManager) CreateOrchestrationDefinition(ctx context.Context, definition *api.OrchestrationDefinition) (*api.OrchestrationDefinition, error) {
-	return store.Trx[api.OrchestrationDefinition](d.trxContext).AndReturn(ctx, func(ctx context.Context) (*api.OrchestrationDefinition, error) {
-		if err := normalizeNamespace(&definition.Namespace); err != nil {
-			return nil, err
-		}
-		// The checks below rely on a valid activity graph
-		if err := definition.Validate(); err != nil {
-			return nil, err
-		}
-		var missingErrors []error
+	persisted, err := d.CreateOrchestrationDefinitions(ctx, []*api.OrchestrationDefinition{definition})
+	if err != nil {
+		return nil, err
+	}
+	return persisted[0], nil
+}
 
-		activityDefinitions := make(map[api.ActivityType]*api.ActivityDefinition)
-
-		// Verify that all referenced activities exist
-		for _, activity := range definition.Activities {
-			activityDefinition, err := d.store.FindActivityDefinition(ctx, definition.Namespace, activity.Type)
-			if err != nil {
-				if errors.Is(err, types.ErrNotFound) {
-					missingErrors = append(missingErrors, types.NewClientError("activity type '%s' not found in namespace '%s'", activity.Type, definition.Namespace))
-					continue
-				}
-				return nil, err
+func (d definitionManager) CreateOrchestrationDefinitions(ctx context.Context, definitions []*api.OrchestrationDefinition) ([]*api.OrchestrationDefinition, error) {
+	var result []*api.OrchestrationDefinition
+	err := d.trxContext.Execute(ctx, func(ctx context.Context) error {
+		ids := make(map[string]bool, len(definitions))
+		for _, definition := range definitions {
+			if err := d.validateOrchestrationDefinition(ctx, definition); err != nil {
+				return err
 			}
-			activityDefinitions[activity.Type] = activityDefinition
+			if ids[definition.GetID()] {
+				return types.NewClientError("orchestration type '%s' is given more than once in namespace '%s'", definition.Type, definition.Namespace)
+			}
+			ids[definition.GetID()] = true
 		}
 
-		if len(missingErrors) > 0 {
-			return nil, errors.Join(missingErrors...)
-		}
-		// Verify that every activity input is provided by the orchestration schema or by a dependent activity
-		if err := validateActivitySchema(definition.Schema, definition.Activities, activityDefinitions); err != nil {
-			return nil, err
+		// Check every definition before storing the first, so that a store without transactions (the memory store) does
+		// not keep a part of the definitions either. A definition created concurrently after this check is reported as
+		// types.ErrConflict by the store.
+		for _, definition := range definitions {
+			exists, err := d.store.ExistsOrchestrationDefinition(ctx, definition.Namespace, definition.Type)
+			if err != nil {
+				return err
+			}
+			if exists {
+				return fmt.Errorf("orchestration definition '%s' exists in namespace '%s': %w", definition.Type, definition.Namespace, types.ErrConflict)
+			}
 		}
 
-		persisted, err := d.store.StoreOrchestrationDefinition(ctx, definition)
-		if err != nil {
-			return nil, err
+		persisted := make([]*api.OrchestrationDefinition, 0, len(definitions))
+		for _, definition := range definitions {
+			stored, err := d.store.StoreOrchestrationDefinition(ctx, definition)
+			if err != nil {
+				return err
+			}
+			persisted = append(persisted, stored)
 		}
-		return persisted, nil
+		result = persisted
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// validateOrchestrationDefinition normalizes the namespace of the definition and checks its activity graph, that the
+// activity definitions it uses exist in its namespace, and that every activity input is provided.
+func (d definitionManager) validateOrchestrationDefinition(ctx context.Context, definition *api.OrchestrationDefinition) error {
+	if err := normalizeNamespace(&definition.Namespace); err != nil {
+		return err
+	}
+	// The checks below rely on a valid activity graph
+	if err := definition.Validate(); err != nil {
+		return err
+	}
+	var missingErrors []error
+
+	activityDefinitions := make(map[api.ActivityType]*api.ActivityDefinition)
+
+	// Verify that all referenced activities exist
+	for _, activity := range definition.Activities {
+		activityDefinition, err := d.store.FindActivityDefinition(ctx, definition.Namespace, activity.Type)
+		if err != nil {
+			if errors.Is(err, types.ErrNotFound) {
+				missingErrors = append(missingErrors, types.NewClientError("activity type '%s' not found in namespace '%s'", activity.Type, definition.Namespace))
+				continue
+			}
+			return err
+		}
+		activityDefinitions[activity.Type] = activityDefinition
+	}
+
+	if len(missingErrors) > 0 {
+		return errors.Join(missingErrors...)
+	}
+	// Verify that every activity input is provided by the orchestration schema or by a dependent activity
+	return validateActivitySchema(definition.Schema, definition.Activities, activityDefinitions)
 }
 
 func (d definitionManager) DeleteOrchestrationDefinition(ctx context.Context, namespace string, templateRef string) error {

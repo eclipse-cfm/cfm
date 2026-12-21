@@ -47,10 +47,6 @@ func (m PMCoreServiceAssembly) Init(context *system.InitContext) error {
 		monitor:      context.LogMonitor,
 	})
 
-	context.Registry.Register(api.DefinitionManagerKey, definitionManager{
-		trxContext:         transactionContext,
-		store:              definitionStore,
-		orchestrationStore: orchestrationIndex,
-	})
+	context.Registry.Register(api.DefinitionManagerKey, NewDefinitionManager(transactionContext, definitionStore, orchestrationIndex))
 	return nil
 }

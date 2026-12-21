@@ -105,13 +105,14 @@ func (h *PMHandler) createOrchestrationDefinition(w http.ResponseWriter, req *ht
 	}
 
 	templateRef, definitions := v1alpha1.ToOrchestrationDefinition(&orchestrationTemplate)
-	for _, def := range definitions {
-		_, err := h.definitionManager.CreateOrchestrationDefinition(req.Context(), def)
-		if err != nil {
-			h.HandleError(w, err)
-			span.RecordError(err)
-			return
-		}
+	// the definitions of a template are stored together or not at all
+	created, err := h.definitionManager.CreateOrchestrationDefinitions(req.Context(), definitions)
+	if err != nil {
+		h.HandleError(w, err)
+		span.RecordError(err)
+		return
+	}
+	for _, def := range created {
 		span.AddEvent("Orchestration definition created", trace.WithAttributes(attribute.String("orchestration.definition_id", def.GetID())))
 	}
 

@@ -143,6 +143,65 @@ func (_c *MockDefinitionManager_CreateOrchestrationDefinition_Call) RunAndReturn
 	return _c
 }
 
+// CreateOrchestrationDefinitions provides a mock function with given fields: ctx, definitions
+func (_m *MockDefinitionManager) CreateOrchestrationDefinitions(ctx context.Context, definitions []*api.OrchestrationDefinition) ([]*api.OrchestrationDefinition, error) {
+	ret := _m.Called(ctx, definitions)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateOrchestrationDefinitions")
+	}
+
+	var r0 []*api.OrchestrationDefinition
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, []*api.OrchestrationDefinition) ([]*api.OrchestrationDefinition, error)); ok {
+		return rf(ctx, definitions)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, []*api.OrchestrationDefinition) []*api.OrchestrationDefinition); ok {
+		r0 = rf(ctx, definitions)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*api.OrchestrationDefinition)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, []*api.OrchestrationDefinition) error); ok {
+		r1 = rf(ctx, definitions)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MockDefinitionManager_CreateOrchestrationDefinitions_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateOrchestrationDefinitions'
+type MockDefinitionManager_CreateOrchestrationDefinitions_Call struct {
+	*mock.Call
+}
+
+// CreateOrchestrationDefinitions is a helper method to define mock.On call
+//   - ctx context.Context
+//   - definitions []*api.OrchestrationDefinition
+func (_e *MockDefinitionManager_Expecter) CreateOrchestrationDefinitions(ctx interface{}, definitions interface{}) *MockDefinitionManager_CreateOrchestrationDefinitions_Call {
+	return &MockDefinitionManager_CreateOrchestrationDefinitions_Call{Call: _e.mock.On("CreateOrchestrationDefinitions", ctx, definitions)}
+}
+
+func (_c *MockDefinitionManager_CreateOrchestrationDefinitions_Call) Run(run func(ctx context.Context, definitions []*api.OrchestrationDefinition)) *MockDefinitionManager_CreateOrchestrationDefinitions_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].([]*api.OrchestrationDefinition))
+	})
+	return _c
+}
+
+func (_c *MockDefinitionManager_CreateOrchestrationDefinitions_Call) Return(_a0 []*api.OrchestrationDefinition, _a1 error) *MockDefinitionManager_CreateOrchestrationDefinitions_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MockDefinitionManager_CreateOrchestrationDefinitions_Call) RunAndReturn(run func(context.Context, []*api.OrchestrationDefinition) ([]*api.OrchestrationDefinition, error)) *MockDefinitionManager_CreateOrchestrationDefinitions_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DeleteActivityDefinition provides a mock function with given fields: ctx, namespace, atype
 func (_m *MockDefinitionManager) DeleteActivityDefinition(ctx context.Context, namespace string, atype api.ActivityType) error {
 	ret := _m.Called(ctx, namespace, atype)

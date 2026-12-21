@@ -53,6 +53,9 @@
         "responses": {
           "201": {
             "description": "Created"
+          },
+          "409": {
+            "description": "An Activity Definition of the same type exists. It is not replaced."
           }
         }
       }
@@ -122,6 +125,9 @@
         "responses": {
           "201": {
             "description": "Created"
+          },
+          "409": {
+            "description": "An Activity Definition of the same type exists. It is not replaced."
           }
         }
       },
@@ -202,7 +208,7 @@
           "OrchestrationDefinition"
         ],
         "summary": "Create Orchestration Definition(s) from an OrchestrationTemplate",
-        "description": "Create Orchestration Definition(s) from an OrchestrationTemplate. The `id` field of the response contains a unique identifier (_template ID_ or _template-ref_), by which the generated Orchestration Definitions are referenced.",
+        "description": "Create Orchestration Definition(s) from an OrchestrationTemplate. The `id` field of the response contains a unique identifier (_template ID_ or _template-ref_), by which the generated Orchestration Definitions are referenced. Either all Orchestration Definitions of the template are created or none is.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -222,6 +228,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An Orchestration Definition of one of the orchestration types of the template exists. Nothing is created, and existing definitions are not replaced."
           }
         }
       },
@@ -463,7 +472,7 @@
           "OrchestrationDefinition"
         ],
         "summary": "Create Orchestration Definition(s) from an OrchestrationTemplate",
-        "description": "Create Orchestration Definition(s) from an OrchestrationTemplate. The `id` field of the response contains a unique identifier (_template ID_ or _template-ref_), by which the generated Orchestration Definitions are referenced.",
+        "description": "Create Orchestration Definition(s) from an OrchestrationTemplate. The `id` field of the response contains a unique identifier (_template ID_ or _template-ref_), by which the generated Orchestration Definitions are referenced. Either all Orchestration Definitions of the template are created or none is.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -483,6 +492,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An Orchestration Definition of one of the orchestration types of the template exists. Nothing is created, and existing definitions are not replaced."
           }
         }
       }
