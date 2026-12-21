@@ -178,6 +178,7 @@ func TestCreateTables_MigratesDefinitionsToDefaultNamespace(t *testing.T) {
 	assert.Equal(t, model.DefaultNamespace, entry.Namespace)
 	assert.Equal(t, "o1", entry.ID)
 	assert.Equal(t, "test.deploy", entry.DefinitionID)
+	assert.Zero(t, entry.Revision, "an entry stored before revisions were recorded has none")
 
 	var ids []string
 	rows, err := testDB.Query("SELECT id FROM orchestration_definitions UNION ALL SELECT id FROM activity_definitions ORDER BY id")

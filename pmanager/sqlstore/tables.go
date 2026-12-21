@@ -45,7 +45,9 @@ func createOrchestrationEntriesTable(db sqlstore.Executor) error {
 		);
 		-- entries created before namespaces were introduced belong to the default namespace
 		ALTER TABLE %[1]s ADD COLUMN IF NOT EXISTS namespace VARCHAR(255) NOT NULL DEFAULT '%[2]s';
-		CREATE INDEX IF NOT EXISTS idx_orchestration_entries_namespace ON %[1]s(namespace)
+		CREATE INDEX IF NOT EXISTS idx_orchestration_entries_namespace ON %[1]s(namespace);
+		-- the KV revision of the update that wrote the entry; entries created before it was recorded have none (0)
+		ALTER TABLE %[1]s ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0
 	`, cfmOrchestrationEntriesTable, model.DefaultNamespace))
 	if err != nil {
 		return err

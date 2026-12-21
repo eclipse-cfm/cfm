@@ -15,6 +15,7 @@ package sqlstore
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/eclipse-cfm/cfm/common/model"
@@ -24,7 +25,7 @@ import (
 )
 
 func newOrchestrationEntryStore() store.EntityStore[*api.OrchestrationEntry] {
-	columnNames := []string{"id", "orchestration_id", "namespace", "version", "correlation_id", "definition_id", "state", "state_timestamp", "created_timestamp", "orchestration_type"}
+	columnNames := []string{"id", "orchestration_id", "namespace", "version", "correlation_id", "definition_id", "state", "state_timestamp", "created_timestamp", "orchestration_type", "revision"}
 	builder := sqlstore.NewPostgresJSONBBuilder().
 		// the id column is the key of the entry, see api.OrchestrationEntry.GetID; a predicate on the id of an
 		// orchestration uses the orchestration_id column
@@ -103,6 +104,12 @@ func recordToOrchestrationEntry(tx *sql.Tx, record *sqlstore.DatabaseRecord) (*a
 		return nil, fmt.Errorf("invalid orchestration entry type reading record")
 	}
 
+	if revision, ok := record.Values["revision"].(int64); ok && revision >= 0 {
+		entry.Revision = uint64(revision)
+	} else {
+		return nil, fmt.Errorf("invalid orchestration entry revision reading record")
+	}
+
 	return entry, nil
 
 }
@@ -122,5 +129,9 @@ func orchestrationEntryToRecord(orchestrationEntry *api.OrchestrationEntry) (*sq
 	record.Values["created_timestamp"] = orchestrationEntry.CreatedTimestamp
 	record.Values["orchestration_type"] = orchestrationEntry.OrchestrationType
 	record.Values["definition_id"] = orchestrationEntry.DefinitionID
+	if orchestrationEntry.Revision > math.MaxInt64 {
+		return nil, fmt.Errorf("orchestration entry revision %d is out of range", orchestrationEntry.Revision)
+	}
+	record.Values["revision"] = int64(orchestrationEntry.Revision)
 	return record, nil
 }

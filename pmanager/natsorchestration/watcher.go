@@ -88,6 +88,7 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 		return
 	}
 
+	revision := messageRevision(msg)
 	err = w.trxContext.Execute(ctx, func(ctx context.Context) error {
 		// entries are keyed by namespace and ID, see api.OrchestrationEntry.GetID
 		currentEntry, err := w.index.FindByID(ctx, api.OrchestrationKey(orchestration.Namespace, orchestration.ID))
@@ -96,15 +97,13 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 		}
 
 		entry := convertToEntry(orchestration)
+		entry.Revision = revision
 		if currentEntry == nil {
 			if _, err := w.index.Create(ctx, entry); err != nil {
 				return fmt.Errorf("failed to create orchestration entry: %w", err)
 			}
 		} else {
-			// Only update if state and timestamp changed and not in a terminal state (messages may arrive out of order)
-			if (currentEntry.State == orchestration.State && orchestration.StateTimestamp == currentEntry.StateTimestamp) ||
-				currentEntry.State == api.OrchestrationStateCompleted ||
-				currentEntry.State == api.OrchestrationStateErrored {
+			if skipUpdate(currentEntry, orchestration, revision) {
 				return nil
 			}
 			if err := w.index.Update(ctx, entry); err != nil {
@@ -124,6 +123,32 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 	if err := msg.Ack(); err != nil {
 		w.monitor.Infof("Failed to acknowledge message for orchestration %s: %v", orchestration.ID, err)
 	}
+}
+
+// skipUpdate returns whether an update of an orchestration that is already indexed is left out. Updates can arrive out of
+// order: a rejected update is redelivered after a delay of up to watcherMaxRedeliveryDelay, and later revisions of the
+// same orchestration are handled in the meantime. An update is therefore applied only if its KV revision is higher than
+// the revision of the update that wrote the entry. An update or an entry without a revision, such as an entry that was
+// written before revisions were recorded, is not ordered by revision. Besides that, an update is left out if the entry
+// is in a terminal state, or if it carries the state and state timestamp the entry already has.
+func skipUpdate(current *api.OrchestrationEntry, orchestration api.Orchestration, revision uint64) bool {
+	if current.State == api.OrchestrationStateCompleted || current.State == api.OrchestrationStateErrored {
+		return true
+	}
+	if revision != 0 && current.Revision != 0 && revision <= current.Revision {
+		return true
+	}
+	return current.State == orchestration.State && current.StateTimestamp.Equal(orchestration.StateTimestamp)
+}
+
+// messageRevision returns the KV revision of the orchestration update, which is the sequence of the message in the stream
+// that backs the bucket. A message without JetStream metadata has no revision, which is returned as zero.
+func messageRevision(msg MessageAck) uint64 {
+	metadata, err := msg.Metadata()
+	if err != nil || metadata == nil {
+		return 0
+	}
+	return metadata.Sequence.Stream
 }
 
 // compensate kicks off the compensation that the definition of the failed orchestration declares. An error is returned

@@ -174,6 +174,54 @@ func TestIndexWatcher_UpdateThatCannotBeIndexedIsDropped(t *testing.T) {
 	assert.Equal(t, int32(1), index.rejections.Load(), "the update should be delivered exactly once")
 }
 
+// The entry records the KV revision of the update that wrote it, so that a redelivered earlier update can be told apart
+func TestIndexWatcher_EntryRecordsKVRevision(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), processTimeout)
+	defer cancel()
+
+	const bucket = "cfm-bucket"
+	nt, err := natsfixtures.SetupNatsContainer(ctx, bucket)
+	require.NoError(t, err)
+	defer natsfixtures.TeardownNatsContainer(ctx, nt)
+
+	index := createTestStore(t)
+	watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, &aMocks.MockProvisionManager{}, &aMocks.MockDefinitionManager{})
+
+	orchestration := createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateInitialized)
+	key := api.OrchestrationKey("", orchestration.ID)
+	data, err := json.Marshal(orchestration)
+	require.NoError(t, err)
+	_, err = nt.Client.KVStore.Put(ctx, key, data)
+	require.NoError(t, err)
+
+	orchestration.State = api.OrchestrationStateRunning
+	orchestration.StateTimestamp = orchestration.StateTimestamp.Add(time.Second)
+	data, err = json.Marshal(orchestration)
+	require.NoError(t, err)
+	revision, err := nt.Client.KVStore.Put(ctx, key, data)
+	require.NoError(t, err)
+
+	consumer, err := SetupIndexWatcherConsumer(ctx, nt.Client, bucket)
+	require.NoError(t, err)
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	defer stopLoop()
+	loop := &natsclient.FetchLoop{}
+	go func() {
+		_ = loop.Run(loopCtx, consumer, system.NoopMonitor{}, func(_ context.Context, msg jetstream.Msg) {
+			watcher.onMessage(msg.Data(), msg)
+		})
+	}()
+
+	require.Eventually(t, func() bool {
+		entry, err := index.FindByID(ctx, key)
+		return err == nil && entry.Revision == revision
+	}, processTimeout, 50*time.Millisecond, "the entry should record the revision of the latest update")
+
+	entry, err := index.FindByID(ctx, key)
+	require.NoError(t, err)
+	assert.Equal(t, api.OrchestrationStateRunning, entry.State)
+}
+
 // An orchestration fails while no watcher is running. The bucket keeps only the latest revision, so the errored state is
 // the first one the watcher sees, and the orchestration is still compensated.
 func TestIndexWatcher_FailureWhileNotWatchingIsCompensated(t *testing.T) {

@@ -136,6 +136,44 @@ func TestNewOrchestrationEntryStore_Create(t *testing.T) {
 	assert.Equal(t, "correlation-new-123", created.CorrelationID)
 }
 
+// The revision of an entry is stored and read back, also after an update
+func TestNewOrchestrationEntryStore_Revision(t *testing.T) {
+	setupOrchestrationEntryTable(t, testDB)
+	defer cleanupOrchestrationEntryTestData(t, testDB)
+
+	entry := &api.OrchestrationEntry{
+		ID:                "orch-entry-revision",
+		Version:           1,
+		CorrelationID:     "correlation-revision",
+		State:             api.OrchestrationStateInitialized,
+		StateTimestamp:    time.Now(),
+		CreatedTimestamp:  time.Now(),
+		OrchestrationType: model.OrchestrationType("provision"),
+		Revision:          41,
+	}
+
+	estore := newOrchestrationEntryStore()
+	ctx := context.Background()
+
+	tx, err := testDB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	txCtx := context.WithValue(ctx, sqlstore.SQLTransactionKey, tx)
+
+	_, err = estore.Create(txCtx, entry)
+	require.NoError(t, err)
+	found, err := estore.FindByID(txCtx, entry.GetID())
+	require.NoError(t, err)
+	assert.Equal(t, uint64(41), found.Revision)
+
+	found.State = api.OrchestrationStateRunning
+	found.Revision = 42
+	require.NoError(t, estore.Update(txCtx, found))
+	found, err = estore.FindByID(txCtx, entry.GetID())
+	require.NoError(t, err)
+	assert.Equal(t, uint64(42), found.Revision)
+}
+
 // TestNewOrchestrationEntryStore_SearchByStatePredicate tests filtering by state
 func TestNewOrchestrationEntryStore_SearchByStatePredicate(t *testing.T) {
 	setupOrchestrationEntryTable(t, testDB)
