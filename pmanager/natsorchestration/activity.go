@@ -207,12 +207,18 @@ func (e *NatsActivityExecutor) processMessage(ctx context.Context, message jetst
 		return e.republishResponse(ctx, orchestration, message)
 	}
 
+	if orchestration.State == api.OrchestrationStateCompleted || orchestration.State == api.OrchestrationStateErrored {
+		// The orchestration has already ended, for example because a parallel activity of the same step failed after this
+		// message was enqueued, or because the message was delivered again after the end. Running the activity would start
+		// work for an orchestration that is over, possibly after its compensation, so drop the message.
+		e.Monitor.Infof("Skipping activity %s: orchestration %s is already %s", oMessage.Activity.ID,
+			oMessage.OrchestrationID, orchestration.State)
+		return natsclient.AckMessage(message)
+	}
+
 	if _, done := orchestration.Completed[oMessage.Activity.ID]; done && !finalDelivery {
 		// The activity already completed and the message was delivered again, for example because enqueueing the next
 		// step failed. Don't run the activity again; continue with the next step instead.
-		if orchestration.State == api.OrchestrationStateCompleted || orchestration.State == api.OrchestrationStateErrored {
-			return natsclient.AckMessage(message)
-		}
 		e.Monitor.Infof("Activity %s of orchestration %s already completed, continuing with the next step",
 			oMessage.Activity.ID, oMessage.OrchestrationID)
 		activityContext := api.NewActivityContext(ctx, orchestration.ID, oMessage.Activity, orchestration.ProcessingData, orchestration.OutputData)
