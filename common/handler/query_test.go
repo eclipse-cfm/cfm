@@ -93,10 +93,26 @@ func TestQueryEntities_ReturnsMatches(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, result.response.Code, result.response.Body.String())
 	assert.Equal(t, 1, result.transactions)
+	assert.Equal(t, 1, result.storeCalls, "the entities are not counted")
+	assert.Equal(t, store.PaginationOptions{Offset: 5, Limit: 20}, result.pagination)
+	assert.Empty(t, result.response.Header().Get("X-Total-Count"))
+	assert.Equal(t, `</things/query?offset=5&limit=20>; rel="self", </things/query?offset=0&limit=20>; rel="prev", `+
+		`</things/query?offset=0&limit=20>; rel="first"`, result.response.Header().Get("Link"))
+
+	var entities []queryTestEntity
+	require.NoError(t, json.Unmarshal(result.response.Body.Bytes(), &entities))
+	assert.Equal(t, []queryTestEntity{{Name: "one"}}, entities)
+}
+
+func TestQueryEntities_CountsOnRequest(t *testing.T) {
+	result := runQuery(`{"predicate": "name = 'one'", "offset": 0, "limit": 20, "count": true}`)
+
+	require.Equal(t, http.StatusOK, result.response.Code, result.response.Body.String())
+	assert.Equal(t, 1, result.transactions, "the count and the page are read in one transaction")
 	assert.Equal(t, 2, result.storeCalls)
 	assert.Equal(t, "name = one", result.predicate.String())
-	assert.Equal(t, store.PaginationOptions{Offset: 5, Limit: 20}, result.pagination)
 	assert.Equal(t, "1", result.response.Header().Get("X-Total-Count"))
+	assert.Contains(t, result.response.Header().Get("Link"), `rel="last"`)
 
 	var entities []queryTestEntity
 	require.NoError(t, json.Unmarshal(result.response.Body.Bytes(), &entities))
@@ -112,12 +128,12 @@ func TestQueryEntities_AppliesPagination(t *testing.T) {
 		{
 			name:     "no offset and no limit",
 			body:     `{"predicate": "true"}`,
-			expected: store.PaginationOptions{Offset: 0, Limit: model.MaxQueryLimit},
+			expected: store.PaginationOptions{Offset: 0, Limit: model.DefaultQueryLimit},
 		},
 		{
 			name:     "limit of zero means the default",
 			body:     `{"predicate": "true", "limit": 0}`,
-			expected: store.PaginationOptions{Offset: 0, Limit: model.MaxQueryLimit},
+			expected: store.PaginationOptions{Offset: 0, Limit: model.DefaultQueryLimit},
 		},
 		{
 			name:     "smallest limit",
@@ -132,7 +148,7 @@ func TestQueryEntities_AppliesPagination(t *testing.T) {
 		{
 			name:     "offset without limit",
 			body:     `{"predicate": "true", "offset": 7}`,
-			expected: store.PaginationOptions{Offset: 7, Limit: model.MaxQueryLimit},
+			expected: store.PaginationOptions{Offset: 7, Limit: model.DefaultQueryLimit},
 		},
 	}
 
@@ -275,7 +291,7 @@ func TestQueryPagination_DocumentedRangeMatchesTheLimit(t *testing.T) {
 	assert.Equal(t, "min=0,max="+maximum, limit.Tag.Get("validate"))
 	assert.Equal(t, "0", limit.Tag.Get("minimum"))
 	assert.Equal(t, maximum, limit.Tag.Get("maximum"))
-	assert.Contains(t, limit.Tag.Get("description"), "means "+maximum)
+	assert.True(t, strings.HasSuffix(limit.Tag.Get("description"), "means "+strconv.Itoa(model.DefaultQueryLimit)))
 
 	offset, ok := reflect.TypeOf(model.Query{}).FieldByName("Offset")
 	require.True(t, ok)
