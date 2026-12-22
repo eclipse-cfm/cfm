@@ -180,8 +180,15 @@ the system boots:
     - **Init**: Assemblies register their services in the registry and perform initialization logic
     - **Prepare**: Assemblies perform secondary setup after all services are registered
     - **Start**: Assemblies begin active operations
-    - **Finalize**: Assemblies perform cleanup before shutdown
-    - **Shutdown**: Assemblies perform final resource cleanup and termination
+    - **Finalize**: Assemblies stop taking in work, such as requests and messages, and wait for the work in progress
+    - **Shutdown**: Assemblies release their resources, such as database and NATS connections
+
+   `Finalize` and `Shutdown` run in the reverse of the start order, and every assembly is finalized before the first one
+   is shut down. An assembly can therefore rely on the services of all other assemblies until its `Finalize` returns. An
+   assembly that fails to stop does not keep the others from being stopped.
+
+An assembly that fails after `Start`, for example because its listener stops working, reports this with
+`StartContext.ReportFailure`. The runtime then shuts down, and the process exits with an error.
 
 This dependency-driven approach ensures that services are always initialized in order and that all required
 dependencies are available when an assembly boots.

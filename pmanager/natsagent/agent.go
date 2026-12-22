@@ -43,6 +43,7 @@ type agentServiceAssembly struct {
 
 	natsClient *natsclient.NatsClient
 	cancel     context.CancelFunc
+	loop       *natsclient.FetchLoop
 }
 
 func (a *agentServiceAssembly) Name() string {
@@ -86,17 +87,28 @@ func (a *agentServiceAssembly) Start(startCtx *system.StartContext) error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
+	a.loop = &executor.Loop
 
 	return executor.Execute(ctx)
 }
 
-func (a *agentServiceAssembly) Shutdown() error {
-	if a.cancel != nil {
-		a.cancel()
+// Finalize stops fetching messages and waits for the message that is being handled.
+func (a *agentServiceAssembly) Finalize() error {
+	if a.loop == nil {
+		return nil
 	}
+	return a.loop.Stop(natsclient.DefaultStopTimeout)
+}
 
+// Shutdown closes the connection before it cancels a handler that did not finish in time: a handler that fails because it
+// was canceled can then no longer acknowledge its message, so the message is redelivered.
+func (a *agentServiceAssembly) Shutdown() error {
 	if a.natsClient != nil {
 		a.natsClient.Connection.Close()
+	}
+
+	if a.cancel != nil {
+		a.cancel()
 	}
 	return nil
 }

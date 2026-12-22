@@ -120,8 +120,8 @@ func (e *NatsActivityExecutor) Execute(ctx context.Context) error {
 }
 
 // processLoop handles the main loop for consuming and processing messages from a JetStream consumer.
-// It runs continuously until the provided context is canceled, retrying fetch errors rather than exiting on them.
-// Returns the context's error once it is canceled.
+// It runs continuously until the provided context is canceled or Loop is stopped, retrying fetch errors rather than exiting
+// on them. Returns the context's error once it is canceled, and nil once Loop is stopped.
 func (e *NatsActivityExecutor) processLoop(ctx context.Context, consumer jetstream.Consumer) error {
 	return e.Loop.Run(ctx, consumer, e.Monitor, func(ctx context.Context, message jetstream.Msg) {
 		if err := e.processMessage(ctx, message); err != nil {

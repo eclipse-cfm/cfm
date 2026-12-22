@@ -16,7 +16,10 @@ Manager, so `http.tls.cert` is the environment variable `PM_HTTP_TLS_CERT`.
 | `http.idleTimeout`       | `2m`    | How long a keep-alive connection may stay open without a request             |
 
 Durations are written as in Go, for example `30s` or `2m`. A value that is not a positive duration stops the component
-at start.
+at start, and so does a port that cannot be opened, for example because it is in use. If the server fails later, the
+component shuts down and exits with an error.
+
+When the component is stopped, the server accepts no new requests and gives the requests in progress 5 seconds to finish.
 
 ## Timeouts and limits
 

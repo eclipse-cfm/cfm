@@ -158,7 +158,8 @@ func (s *SugaredLogMonitor) Sync() error {
 }
 
 // AssembleAndLaunch assembles and launches the runtime with the given name and configuration.
-// The runtime will be shutdown when the program is terminated.
+// The runtime will be shutdown when the program is terminated. If an assembly fails after it was started, the runtime is
+// shut down as well, and AssembleAndLaunch panics, so that the process exits non-zero and can be restarted.
 func AssembleAndLaunch(assembler *system.ServiceAssembler, name string, monitor system.LogMonitor, shutdown <-chan struct{}) {
 	err := assembler.Assemble()
 	if err != nil {
@@ -167,14 +168,23 @@ func AssembleAndLaunch(assembler *system.ServiceAssembler, name string, monitor 
 
 	monitor.Infof("%s started", name)
 
-	// wait for interrupt signal
-	<-shutdown
+	// wait for interrupt signal or the failure of an assembly
+	var failure error
+	select {
+	case <-shutdown:
+	case failure = <-assembler.Failures():
+		monitor.Severew("Runtime failed, shutting down", "error", failure)
+	}
 
 	if err := assembler.Shutdown(); err != nil {
 		monitor.Severew("Error attempting shutdown", "error", err)
 	}
 
 	monitor.Infof("%s shutdown", name)
+
+	if failure != nil {
+		panic(fmt.Errorf("%s failed: %w", name, failure))
+	}
 }
 
 // CreateSignalShutdownChan creates and returns a channel that signals when the application receives SIGINT or SIGTERM signals.

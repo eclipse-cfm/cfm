@@ -13,7 +13,9 @@
 package system
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/eclipse-cfm/cfm/common/dag"
@@ -86,6 +88,12 @@ func ParseRuntimeMode(mode string) (RuntimeMode, error) {
 
 // ServiceAssembly is a subsystem that contributes services to a runtime.
 // The assembly provides zero or more services that may be resolved by other assemblies and requires 0 or more services.
+//
+// Finalize and Shutdown stop the assembly in two phases. Every assembly is finalized before the first one is shut down:
+//   - Finalize stops taking in work, such as requests and messages, and waits for the work in progress. The services of all
+//     other assemblies are still usable.
+//   - Shutdown releases the resources of the assembly, such as connections. Nothing uses them at this point, except work
+//     that did not end in time.
 type ServiceAssembly interface {
 	Name() string
 	Provides() []ServiceType
@@ -106,6 +114,16 @@ type StartContext struct {
 	LogMonitor LogMonitor
 	Config     *viper.Viper
 	Mode       RuntimeMode
+	failures   chan<- error
+}
+
+// ReportFailure reports that an assembly stopped working after it was started and cannot recover, for example because its
+// listener failed. The runtime then shuts down, see ServiceAssembler.Failures. Only the first failure is kept.
+func (c *StartContext) ReportFailure(err error) {
+	select {
+	case c.failures <- err:
+	default: // the runtime is already stopping, or the context was not created by an assembler
+	}
 }
 
 // GetConfigIntOrDefault retrieves an integer config value by key or returns the provided defaultValue if the key is not set.
@@ -131,6 +149,7 @@ type ServiceAssembler struct {
 	mode       RuntimeMode
 	vConfig    *viper.Viper
 	registry   *ServiceRegistry
+	failures   chan error
 }
 
 func NewServiceAssembler(monitor LogMonitor, vConfig *viper.Viper, mode RuntimeMode) *ServiceAssembler {
@@ -140,7 +159,14 @@ func NewServiceAssembler(monitor LogMonitor, vConfig *viper.Viper, mode RuntimeM
 		mode:       mode,
 		vConfig:    vConfig,
 		registry:   NewServiceRegistry(),
+		failures:   make(chan error, 1),
 	}
+}
+
+// Failures returns the channel that receives the failure of an assembly that stopped working after it was started, see
+// StartContext.ReportFailure. The runtime should be shut down when it receives one.
+func (a *ServiceAssembler) Failures() <-chan error {
+	return a.failures
 }
 
 func (a *ServiceAssembler) Resolve(serviceType ServiceType) any {
@@ -189,6 +215,7 @@ func (a *ServiceAssembler) Assemble() error {
 		LogMonitor: a.monitor,
 		Config:     a.vConfig,
 		Mode:       a.mode,
+		failures:   a.failures,
 	}
 	initCtx := &InitContext{
 		StartContext: *startCtx,
@@ -223,22 +250,27 @@ func (a *ServiceAssembler) Assemble() error {
 	return nil
 }
 
+// Shutdown finalizes all assemblies and then shuts all of them down, each in the reverse of their start order, so that an
+// assembly is stopped before the assemblies it requires. An assembly that fails does not keep the others from being
+// stopped; the errors are joined.
+//
+// The two phases also order assemblies that do not depend on each other. For example, the HTTP server has no dependency on
+// the database, but it has to finish its requests before the database is closed.
 func (a *ServiceAssembler) Shutdown() error {
-	for _, v := range a.assemblies {
-		e := v.Finalize()
+	var errs []error
+	for _, v := range slices.Backward(a.assemblies) {
+		if e := v.Finalize(); e != nil {
+			errs = append(errs, fmt.Errorf("error finalizing assembly %s: %w", v.Name(), e))
+		}
 		a.monitor.Debugf("Finalized: " + v.Name())
-		if e != nil {
-			return fmt.Errorf("error finalizing assembly %s: %w", v.Name(), e)
-		}
 	}
-	for _, v := range a.assemblies {
-		e := v.Shutdown()
+	for _, v := range slices.Backward(a.assemblies) {
+		if e := v.Shutdown(); e != nil {
+			errs = append(errs, fmt.Errorf("error shutting down assembly %s: %w", v.Name(), e))
+		}
 		a.monitor.Debugf("Shutdown: " + v.Name())
-		if e != nil {
-			return fmt.Errorf("error shutting down assembly %s: %w", v.Name(), e)
-		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func mapToAssemblies(sorted []*dag.Vertex[ServiceAssembly]) []ServiceAssembly {

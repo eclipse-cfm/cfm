@@ -90,11 +90,13 @@ func (a *PostgresServiceAssembly) Prepare(ictx *system.InitContext) error {
 	return nil
 }
 
-func (a *PostgresServiceAssembly) Finalize() error {
-	if a.db != nil {
-		a.db.Close()
+// Shutdown closes the database. It is not closed in Finalize, since requests and messages that are still being handled then
+// use it.
+func (a *PostgresServiceAssembly) Shutdown() error {
+	if a.db == nil {
+		return nil
 	}
-	return nil
+	return a.db.Close()
 }
 
 func createTables(db *sql.DB) error {

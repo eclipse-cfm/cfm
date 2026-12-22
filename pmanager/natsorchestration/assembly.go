@@ -151,12 +151,18 @@ func SetupIndexWatcherConsumer(ctx context.Context, client *natsclient.NatsClien
 	})
 }
 
+// Finalize stops the index watcher and waits for the update that is being handled.
+func (a *natsOrchestratorServiceAssembly) Finalize() error {
+	return a.watcherLoop.Stop(natsclient.DefaultStopTimeout)
+}
+
+// Shutdown closes the NATS connection, which the assemblies that resolve natsclient.NatsClientKey share.
 func (a *natsOrchestratorServiceAssembly) Shutdown() error {
-	if a.processCancel != nil {
-		a.processCancel()
-	}
 	if a.natsClient != nil {
 		a.natsClient.Connection.Close()
+	}
+	if a.processCancel != nil {
+		a.processCancel()
 	}
 	return nil
 }

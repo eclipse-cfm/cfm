@@ -64,6 +64,9 @@ const (
 	MaxHeaderBytes = 64 << 10
 )
 
+// drainTimeout is how long the server waits for the requests in progress when it is stopped
+const drainTimeout = 5 * time.Second
+
 type RouterServiceAssembly struct {
 	system.DefaultServiceAssembly
 	server   *http.Server
@@ -103,8 +106,7 @@ func (r *RouterServiceAssembly) Start(ctx *system.StartContext) error {
 
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
-		r.monitor.Severew("failed to start", "error", err)
-		return nil
+		return fmt.Errorf("failed to open the port of the HTTP server: %w", err)
 	}
 	r.listener = listener
 
@@ -119,7 +121,7 @@ func (r *RouterServiceAssembly) Start(ctx *system.StartContext) error {
 			err = server.Serve(listener)
 		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			r.monitor.Severew("failed to start", "error", err)
+			ctx.ReportFailure(fmt.Errorf("HTTP server failed: %w", err))
 		}
 	}()
 	return nil
@@ -190,15 +192,17 @@ func durationFromConfig(config *viper.Viper, key string, defaultValue time.Durat
 	return value, nil
 }
 
-func (r *RouterServiceAssembly) Shutdown() error {
+// Finalize stops accepting requests and waits for the requests in progress, whose handlers use the services of other
+// assemblies. The connections of requests that do not finish within drainTimeout are closed.
+func (r *RouterServiceAssembly) Finalize() error {
 	if r.server == nil {
-		// The server configuration was rejected, so there is nothing to shut down
+		// The server configuration was rejected, so there is nothing to stop
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
 	defer cancel()
 	if err := r.server.Shutdown(ctx); err != nil {
-		r.monitor.Severew("Error attempting HTTP server shutdown", "error", err)
+		return errors.Join(fmt.Errorf("HTTP server did not finish its requests: %w", err), r.server.Close())
 	}
 	return nil
 }
