@@ -31,6 +31,9 @@ func (m MemoryStoreServiceAssembly) Provides() []system.ServiceType {
 }
 
 func (m MemoryStoreServiceAssembly) Init(context *system.InitContext) error {
+	if context.Mode == system.ProductionMode {
+		context.LogMonitor.Warnf("The Provision Manager keeps its definitions and orchestration index IN MEMORY: they are lost on restart. Set 'postgres' to true and 'dsn' to store them in Postgres.")
+	}
 	context.Registry.Register(api.DefinitionStoreKey, NewDefinitionStore())
 	context.Registry.Register(
 		api.OrchestrationIndexKey,

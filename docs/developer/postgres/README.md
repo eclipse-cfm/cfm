@@ -1,9 +1,10 @@
 # Running CFM on Postgres
 
 The Provision Manager (PM) stores its definitions and its orchestration index in Postgres when the key `postgres` is
-set and `dsn` holds the connection string (`PM_POSTGRES=true` and `PM_DSN` in environment variables). Without
-`postgres`, it keeps them in memory, which is only suitable for development. The state of running orchestrations is
-kept in the NATS key-value bucket in both cases.
+`true` and `dsn` holds the connection string (`PM_POSTGRES=true` and `PM_DSN` in environment variables). When `postgres`
+is `false` or not set, it keeps them in memory, which is only suitable for development: they are lost on restart. In
+production mode, the PM still starts without Postgres, but logs a warning. Any other value of `postgres` stops the PM at
+startup. The state of running orchestrations is kept in the NATS key-value bucket in both cases.
 
 Managers that build on the engine can use the same storage library (`common/sqlstore`) and the same keys. The Tenant
 Manager of [cfm-dataspace](https://github.com/eclipse-cfm/cfm-dataspace), for example, is configured with `TM_POSTGRES`

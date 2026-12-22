@@ -14,6 +14,7 @@ package launcher
 
 import (
 	"fmt"
+	"strconv"
 
 	cfmauth "github.com/eclipse-cfm/cfm/assembly/auth"
 	"github.com/eclipse-cfm/cfm/assembly/health"
@@ -28,6 +29,7 @@ import (
 	"github.com/eclipse-cfm/cfm/pmanager/natsorchestration"
 	"github.com/eclipse-cfm/cfm/pmanager/natsprovision"
 	"github.com/eclipse-cfm/cfm/pmanager/sqlstore"
+	"github.com/spf13/viper"
 )
 
 const (
@@ -77,6 +79,11 @@ func Launch(shutdown <-chan struct{}) {
 		panic(fmt.Errorf("error launching Provision Manager: %w", err))
 	}
 
+	postgres, err := postgresEnabled(vConfig)
+	if err != nil {
+		panic(fmt.Errorf("error launching Provision Manager: %w", err))
+	}
+
 	assembler := system.NewServiceAssembler(logMonitor, vConfig, mode)
 
 	assembler.Register(&routing.RouterServiceAssembly{})
@@ -84,7 +91,7 @@ func Launch(shutdown <-chan struct{}) {
 	assembler.Register(&cfmauth.AuthServiceAssembly{})
 	assembler.Register(&handler.HandlerServiceAssembly{})
 
-	if vConfig.IsSet(postgresKey) {
+	if postgres {
 		assembler.Register(&sqlstore.PostgresServiceAssembly{})
 	} else {
 		assembler.Register(&store.NoOpTrxAssembly{})
@@ -99,4 +106,18 @@ func Launch(shutdown <-chan struct{}) {
 		logMonitor.Warnf("Error setting up telemetry: %s. Traces and metrics will not be available.", err.Error())
 	}
 	runtime.AssembleAndLaunch(assembler, "Provision Manager", logMonitor, shutdown)
+}
+
+// postgresEnabled returns whether definitions and the orchestration index are stored in Postgres. A value that is not a
+// boolean is an error, since falling back to the in-memory store would lose data on restart.
+func postgresEnabled(config *viper.Viper) (bool, error) {
+	if !config.IsSet(postgresKey) {
+		return false, nil
+	}
+	value := config.GetString(postgresKey)
+	enabled, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("invalid value %q for %s.%s: must be true or false", value, configPrefix, postgresKey)
+	}
+	return enabled, nil
 }

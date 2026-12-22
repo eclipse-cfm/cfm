@@ -21,6 +21,8 @@ import (
 
 	"github.com/eclipse-cfm/cfm/common/fixtures"
 	"github.com/eclipse-cfm/cfm/common/natsfixtures"
+	"github.com/eclipse-cfm/cfm/common/system"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -99,5 +101,49 @@ func TestLaunch_FailsWhenPortIsInUse(t *testing.T) {
 		require.ErrorContains(t, launchErr, "failed to open the port of the HTTP server")
 	case <-ctx.Done():
 		t.Fatal("the Provision Manager kept running without a listener")
+	}
+}
+
+func TestPostgresEnabled(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string // an empty environment variable counts as not set
+		enabled bool
+		wantErr bool
+	}{
+		{name: "not set", value: "", enabled: false},
+		{name: "true", value: "true", enabled: true},
+		{name: "one", value: "1", enabled: true},
+		{name: "false", value: "false", enabled: false},
+		{name: "zero", value: "0", enabled: false},
+		{name: "not a boolean", value: "yes", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixtures.IsolateConfig(t)
+			t.Setenv("PM_POSTGRES", tt.value)
+
+			enabled, err := postgresEnabled(system.LoadConfigOrPanic(configPrefix))
+
+			if tt.wantErr {
+				require.ErrorContains(t, err, "pm.postgres")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.enabled, enabled)
+		})
+	}
+}
+
+func TestPostgresEnabled_ConfigFileBoolean(t *testing.T) {
+	for _, value := range []bool{true, false} {
+		config := viper.New()
+		config.Set(postgresKey, value)
+
+		enabled, err := postgresEnabled(config)
+
+		require.NoError(t, err)
+		require.Equal(t, value, enabled)
 	}
 }
