@@ -14,7 +14,9 @@ package natsorchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/eclipse-cfm/cfm/common/health"
 	"github.com/eclipse-cfm/cfm/common/natsclient"
@@ -39,6 +41,8 @@ type natsOrchestratorServiceAssembly struct {
 	system.DefaultServiceAssembly
 	processCancel context.CancelFunc
 	watcherLoop   natsclient.FetchLoop
+	retention     time.Duration
+	cleaner       *orchestrationCleaner // nil if the clean-up is switched off
 }
 
 func NewOrchestratorServiceAssembly(clientConfig natsclient.ClientConfig, streamName string) system.ServiceAssembly {
@@ -61,6 +65,12 @@ func (a *natsOrchestratorServiceAssembly) Requires() []system.ServiceType {
 }
 
 func (a *natsOrchestratorServiceAssembly) Init(ctx *system.InitContext) error {
+	retention, err := retentionFromConfig(ctx.Config)
+	if err != nil {
+		return err
+	}
+	a.retention = retention
+
 	natsClient, err := natsclient.NewNatsClient(a.clientConfig)
 	if err != nil {
 		return err
@@ -151,9 +161,28 @@ func SetupIndexWatcherConsumer(ctx context.Context, client *natsclient.NatsClien
 	})
 }
 
-// Finalize stops the index watcher and waits for the update that is being handled.
+// Start starts the clean-up of finished orchestrations, unless the retention is zero.
+func (a *natsOrchestratorServiceAssembly) Start(ctx *system.StartContext) error {
+	if a.retention == 0 {
+		return nil
+	}
+	a.cleaner = &orchestrationCleaner{
+		index:      ctx.Registry.Resolve(api.OrchestrationIndexKey).(store.EntityStore[*api.OrchestrationEntry]),
+		trxContext: ctx.Registry.Resolve(store.TransactionContextKey).(store.TransactionContext),
+		states:     &kvOrchestrationStates{client: a.natsClient, bucket: a.clientConfig.Bucket},
+		monitor:    ctx.LogMonitor,
+		retention:  a.retention,
+	}
+	a.cleaner.start()
+	return nil
+}
+
+// Finalize stops the clean-up of finished orchestrations and the index watcher, and waits for the update that is being
+// handled.
 func (a *natsOrchestratorServiceAssembly) Finalize() error {
-	return a.watcherLoop.Stop(natsclient.DefaultStopTimeout)
+	return errors.Join(
+		a.cleaner.stop(natsclient.DefaultStopTimeout),
+		a.watcherLoop.Stop(natsclient.DefaultStopTimeout))
 }
 
 // Shutdown closes the NATS connection, which the assemblies that resolve natsclient.NatsClientKey share.

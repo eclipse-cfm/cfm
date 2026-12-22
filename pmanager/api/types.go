@@ -82,6 +82,9 @@ type Orchestration struct {
 	// ReplyTo is the subject token of the manifest that started this orchestration. The orchestration response is
 	// published to it, see natsclient.ResponseSubject.
 	ReplyTo string `json:"replyTo,omitempty"`
+	// NoResponse is set when nobody asked for the response of this orchestration, which is then not published. It would
+	// otherwise stay in the work-queue stream, since no consumer takes it.
+	NoResponse bool `json:"noResponse,omitempty"`
 }
 
 // EngineState is the orchestration engine's internal bookkeeping for an orchestration.

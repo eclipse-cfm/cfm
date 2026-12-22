@@ -409,3 +409,37 @@ func TestNatsActivityExecutor_ResponseIsPublishedAgainAfterFailedPublish(t *test
 		})
 	}
 }
+
+// An orchestration whose initiator did not ask for a response finishes without publishing one, and its message is
+// acknowledged. That also holds when the message that finished it is delivered again.
+func TestProcessMessage_NoResponseIsPublishedIfNotWanted(t *testing.T) {
+	tests := []struct {
+		name   string
+		result api.ActivityResult
+		state  api.OrchestrationState
+	}{
+		{"completed", api.ActivityResult{Result: api.ActivityResultComplete}, api.OrchestrationStateCompleted},
+		{"errored", api.ActivityResult{Result: api.ActivityResultFatalError, Error: errors.New("activity failed")}, api.OrchestrationStateErrored},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			orchestration := finishTestOrchestration()
+			orchestration.NoResponse = true
+
+			first := runFinishTest(t, orchestration, &countingProcessor{result: tt.result}, 1, nil)
+
+			assert.Empty(t, first.responses)
+			assert.True(t, first.msg.acked)
+			require.NotEmpty(t, first.written)
+			finished := first.written[len(first.written)-1]
+			assert.Equal(t, tt.state, finished.State)
+			assert.True(t, finished.NoResponse, "the stored orchestration should keep the setting")
+
+			again := runFinishTest(t, finished, &countingProcessor{result: tt.result}, 2, nil)
+
+			require.NoError(t, again.err)
+			assert.Empty(t, again.responses)
+			assert.True(t, again.msg.acked)
+		})
+	}
+}

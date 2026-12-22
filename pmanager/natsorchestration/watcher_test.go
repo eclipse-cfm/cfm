@@ -15,6 +15,7 @@ package natsorchestration
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -363,6 +364,26 @@ func TestOnMessage_CompensationUsesReplyToOfFailedOrchestration(t *testing.T) {
 	failOrchestration(t, index, watcher, orch)
 
 	pManager.AssertExpectations(t)
+}
+
+// Nobody waits for the response of the compensation if nobody waits for the response of the failed orchestration
+func TestOnMessage_CompensationInheritsNoResponse(t *testing.T) {
+	for _, noResponse := range []bool{true, false} {
+		t.Run(strconv.FormatBool(noResponse), func(t *testing.T) {
+			pManager := &mocks.MockProvisionManager{}
+			pManager.On("Start", mock.Anything, mock.MatchedBy(func(manifest *model.OrchestrationManifest) bool {
+				return manifest.CompensatedManifestID == "orch-1" && manifest.NoResponse == noResponse
+			})).Return(&api.Orchestration{}, nil).Once()
+			index := createTestStore(t)
+			watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, pManager, definitionManagerWithCompensation("TestType", "test.rollback"))
+
+			orch := createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning)
+			orch.NoResponse = noResponse
+			failOrchestration(t, index, watcher, orch)
+
+			pManager.AssertExpectations(t)
+		})
+	}
 }
 
 // The compensation runs in the namespace of the failed orchestration, with the definitions of that namespace

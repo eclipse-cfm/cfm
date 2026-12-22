@@ -100,8 +100,8 @@ curl -X POST $PM/orchestrations \
 ```
 
 The call returns `202 Accepted` with the orchestration. Posting the same manifest again returns the existing
-orchestration and does not start a second one. Its outcome is still published to the response subject of the
-namespace, and its state can be read from the API:
+orchestration and does not start a second one. No response is published, because the manifest names no `replyTo`. The
+state of the orchestration can be read from the API:
 
 ```sh
 curl $PM/orchestrations/workspace-acme-deploy-1

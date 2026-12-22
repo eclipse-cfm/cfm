@@ -206,6 +206,35 @@ func Test_VerifyLeastPrivilegeNatsUsers_NamespacesAreSeparated(t *testing.T) {
 		assert.Error(t, readState("test-activity-agent", "second.orchestration-1"))
 	})
 
+	t.Run("only the Provision Manager removes orchestration state from the bucket", func(t *testing.T) {
+		const key = "default.finished-orchestration"
+		_, err := nt.Client.KVStore.Put(ctx, key, []byte("{}"))
+		require.NoError(t, err)
+
+		purge := func(user string) error {
+			purgeCtx, cancelPurge := context.WithTimeout(ctx, 2*time.Second)
+			defer cancelPurge()
+			// every user may look up the stream that backs the bucket
+			kvStream, err := connectAs(t, nt.URI, user).Stream(purgeCtx, "KV_"+cfmBucket)
+			require.NoError(t, err)
+			return kvStream.Purge(purgeCtx, jetstream.WithPurgeSubject("$KV."+cfmBucket+"."+key))
+		}
+
+		for _, user := range []string{"test-activity-agent", "tmanager"} {
+			err := purge(user)
+			// an answer of the JetStream API, even an error, means that the request was permitted
+			var apiErr *jetstream.APIError
+			assert.Error(t, err, "%s should not purge the bucket", user)
+			assert.False(t, errors.As(err, &apiErr), "%s was permitted to purge the bucket: %v", user, err)
+		}
+		_, err = nt.Client.KVStore.Get(ctx, key)
+		require.NoError(t, err)
+
+		require.NoError(t, purge("pmanager"))
+		_, err = nt.Client.KVStore.Get(ctx, key)
+		assert.ErrorIs(t, err, jetstream.ErrKeyNotFound)
+	})
+
 	t.Run("an agent consumes the activities of its namespace only", func(t *testing.T) {
 		agentStream, err := connectAs(t, nt.URI, "second-test-activity-agent").Stream(ctx, stream.CachedInfo().Config.Name)
 		require.NoError(t, err)

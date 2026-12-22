@@ -155,6 +155,15 @@ func TestOrchestrationManifest_CompensatedManifestIDNotDeserialized(t *testing.T
 	assert.Empty(t, manifest.CompensatedManifestID)
 }
 
+func TestOrchestrationManifest_NoResponseNotDeserialized(t *testing.T) {
+	for _, name := range []string{"noResponse", "NoResponse"} {
+		var manifest OrchestrationManifest
+		err := json.Unmarshal([]byte(`{"id":"m1","correlationId":"c1","orchestrationType":"t","`+name+`":true}`), &manifest)
+		require.NoError(t, err)
+		assert.False(t, manifest.NoResponse)
+	}
+}
+
 func TestOrchestrationResponse_CompensatedManifestIDRoundTrip(t *testing.T) {
 	data, err := json.Marshal(OrchestrationResponse{ID: "r1", ManifestID: "m2", CompensatedManifestID: "m1"})
 	require.NoError(t, err)

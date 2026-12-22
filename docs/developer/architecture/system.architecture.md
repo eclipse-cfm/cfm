@@ -240,9 +240,11 @@ a manager uses:
   or posts it to the REST API.
 - The Provision Manager, or the agent that completes the orchestration, publishes an `OrchestrationResponse` to
   `event.<namespace>.cfm-orchestration-response`, or to the subject of the `replyTo` token of the manifest. The
-  `replyTo` token lets several initiators in one namespace receive their own responses.
+  `replyTo` token lets several initiators in one namespace receive their own responses. No response is published for a
+  manifest that is posted to the REST API without a `replyTo` token.
 - A manifest ID identifies an orchestration in its namespace. Sending the same manifest again does not start a second
-  orchestration.
+  orchestration, until the finished orchestration is
+  [removed](../nats/README.md#clean-up-of-finished-orchestrations).
 
 A manager that does not name a namespace works in the namespace `default`.
 

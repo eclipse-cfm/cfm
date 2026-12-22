@@ -502,7 +502,12 @@ func (e *NatsActivityExecutor) retryResponse(orchestration api.Orchestration, me
 //
 // The response is published with the message ID of ResponseMessageID, so that publishing it again does not deliver it
 // twice within the stream's duplicate window.
+//
+// Nothing is published for an orchestration whose initiator did not ask for a response, see api.Orchestration.NoResponse.
 func (e *NatsActivityExecutor) publishResponse(ctx context.Context, orchestration api.Orchestration, errorDetail string, errorCause string) error {
+	if orchestration.NoResponse {
+		return nil
+	}
 	response := &model.OrchestrationResponse{
 		ID:                    uuid.New().String(),
 		ManifestID:            orchestration.ID,

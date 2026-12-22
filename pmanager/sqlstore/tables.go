@@ -71,13 +71,15 @@ func migrateOrchestrationEntryKeys(db sqlstore.Executor) error {
 	return createOrchestrationEntryQueryIndexes(db)
 }
 
-// createOrchestrationEntryQueryIndexes creates the indexes of the fields that queries commonly filter on. A query is
-// always restricted to one namespace, so the namespace comes first.
+// createOrchestrationEntryQueryIndexes creates the indexes of the fields that queries commonly filter on. A query of a
+// caller is always restricted to one namespace, so the namespace comes first. Only the clean-up of finished orchestrations
+// queries all namespaces, by the state timestamp.
 func createOrchestrationEntryQueryIndexes(db sqlstore.Executor) error {
 	_, err := db.Exec(fmt.Sprintf(`
 		CREATE INDEX IF NOT EXISTS idx_orchestration_entries_namespace_correlation_id ON %[1]s(namespace, correlation_id);
 		CREATE INDEX IF NOT EXISTS idx_orchestration_entries_namespace_definition_id ON %[1]s(namespace, definition_id);
-		CREATE INDEX IF NOT EXISTS idx_orchestration_entries_namespace_state ON %[1]s(namespace, "state")
+		CREATE INDEX IF NOT EXISTS idx_orchestration_entries_namespace_state ON %[1]s(namespace, "state");
+		CREATE INDEX IF NOT EXISTS idx_orchestration_entries_state_timestamp ON %[1]s(state_timestamp)
 	`, cfmOrchestrationEntriesTable))
 	return err
 }
