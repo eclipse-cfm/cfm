@@ -165,6 +165,61 @@ func TestFetchLoop_StopsDuringBackoff(t *testing.T) {
 	}
 }
 
+// Stopping waits for the message that is being handled and does not cancel its handler.
+func TestFetchLoop_StopWaitsForHandler(t *testing.T) {
+	consumer := &fakeConsumer{fetch: func() (jetstream.MessageBatch, error) {
+		return &fakeBatch{msgs: []jetstream.Msg{&fakeMsg{}}}, nil
+	}}
+	handling, release := make(chan struct{}), make(chan struct{})
+	var handled atomic.Int32
+	var handlerErr error
+	loop := &FetchLoop{}
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- loop.Run(t.Context(), consumer, system.NoopMonitor{}, func(ctx context.Context, _ jetstream.Msg) {
+			close(handling) // panics if a second message is handled
+			<-release
+			handlerErr = ctx.Err()
+			handled.Add(1)
+		})
+	}()
+	<-handling
+
+	require.ErrorContains(t, loop.Stop(20*time.Millisecond), "did not end within", "the handler is still running")
+	assert.Zero(t, handled.Load())
+
+	close(release)
+	require.NoError(t, loop.Stop(5*time.Second))
+	assert.Equal(t, int32(1), handled.Load(), "no message may be fetched after the stop")
+	require.NoError(t, handlerErr, "the handler must not be canceled")
+	require.NoError(t, <-runErr)
+}
+
+func TestFetchLoop_StopDuringBackoff(t *testing.T) {
+	failed := make(chan struct{}, 1)
+	consumer := &fakeConsumer{fetch: func() (jetstream.MessageBatch, error) {
+		failed <- struct{}{}
+		return nil, errors.New("fetch failed")
+	}}
+	loop := &FetchLoop{RetryBackoff: time.Hour}
+	go func() {
+		_ = loop.Run(t.Context(), consumer, system.NoopMonitor{}, func(context.Context, jetstream.Msg) {})
+	}()
+	<-failed
+
+	require.NoError(t, loop.Stop(5*time.Second))
+}
+
+func TestFetchLoop_StopBeforeRun(t *testing.T) {
+	loop := &FetchLoop{}
+	require.NoError(t, loop.Stop(time.Second))
+
+	// The consumer has no fetch function, so fetching from it would panic
+	err := loop.Run(t.Context(), &fakeConsumer{}, system.NoopMonitor{}, func(context.Context, jetstream.Msg) {})
+
+	require.NoError(t, err)
+}
+
 func TestFetchLoop_Check(t *testing.T) {
 	loop := &FetchLoop{}
 	require.ErrorContains(t, loop.Check(time.Minute), "not running")

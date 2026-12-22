@@ -185,6 +185,97 @@ func TestServiceAssembler(t *testing.T) {
 	})
 }
 
+// Every assembly is finalized before the first one is shut down, dependents before the assemblies they require.
+func TestServiceAssembler_ShutdownOrder(t *testing.T) {
+	var events []string
+	record := func(event string) func() error {
+		return func() error {
+			events = append(events, event)
+			return nil
+		}
+	}
+	newMock := func(name string, provides []ServiceType, requires []ServiceType) *MockServiceAssembly {
+		return &MockServiceAssembly{
+			name:         name,
+			provides:     provides,
+			requires:     requires,
+			startFunc:    record("start " + name),
+			finalizeFunc: record("finalize " + name),
+			shutdownFunc: record("shutdown " + name),
+		}
+	}
+	assembler := NewServiceAssembler(NoopMonitor{}, viper.New(), DebugMode)
+	assembler.Register(newMock("consumer", nil, []ServiceType{"nats"}))
+	assembler.Register(newMock("database", []ServiceType{"database"}, nil))
+	assembler.Register(newMock("nats", []ServiceType{"nats"}, []ServiceType{"database"}))
+
+	require.NoError(t, assembler.Assemble())
+	require.NoError(t, assembler.Shutdown())
+
+	assert.Equal(t, []string{
+		"start database", "start nats", "start consumer",
+		"finalize consumer", "finalize nats", "finalize database",
+		"shutdown consumer", "shutdown nats", "shutdown database",
+	}, events)
+}
+
+func TestServiceAssembler_ShutdownContinuesAfterErrors(t *testing.T) {
+	finalizeErr, shutdownErr := errors.New("finalize failed"), errors.New("shutdown failed")
+	var stopped []string
+	assembler := NewServiceAssembler(NoopMonitor{}, viper.New(), DebugMode)
+	assembler.Register(&MockServiceAssembly{
+		name:         "dependent",
+		requires:     []ServiceType{"service"},
+		finalizeFunc: func() error { return finalizeErr },
+		shutdownFunc: func() error { return shutdownErr },
+	})
+	assembler.Register(&MockServiceAssembly{
+		name:         "provider",
+		provides:     []ServiceType{"service"},
+		finalizeFunc: func() error { stopped = append(stopped, "finalize"); return nil },
+		shutdownFunc: func() error { stopped = append(stopped, "shutdown"); return nil },
+	})
+	require.NoError(t, assembler.Assemble())
+
+	err := assembler.Shutdown()
+
+	require.ErrorIs(t, err, finalizeErr)
+	require.ErrorIs(t, err, shutdownErr)
+	assert.Equal(t, []string{"finalize", "shutdown"}, stopped, "the other assembly must still be stopped")
+}
+
+// contextCapturingAssembly keeps the context it was started with.
+type contextCapturingAssembly struct {
+	DefaultServiceAssembly
+	ctx *StartContext
+}
+
+func (a *contextCapturingAssembly) Name() string { return "capturing" }
+
+func (a *contextCapturingAssembly) Start(ctx *StartContext) error {
+	a.ctx = ctx
+	return nil
+}
+
+func TestServiceAssembler_Failures(t *testing.T) {
+	assembly := &contextCapturingAssembly{}
+	assembler := NewServiceAssembler(NoopMonitor{}, viper.New(), DebugMode)
+	assembler.Register(assembly)
+	require.NoError(t, assembler.Assemble())
+	assert.Empty(t, assembler.Failures())
+
+	first := errors.New("first")
+	assembly.ctx.ReportFailure(first)
+	assembly.ctx.ReportFailure(errors.New("second")) // must not block
+
+	require.Len(t, assembler.Failures(), 1)
+	assert.Equal(t, first, <-assembler.Failures())
+}
+
+func TestStartContext_ReportFailureWithoutAssembler(t *testing.T) {
+	assert.NotPanics(t, func() { (&StartContext{}).ReportFailure(errors.New("failed")) })
+}
+
 // MockServiceAssembly implements ServiceAssembly interface for testing
 type MockServiceAssembly struct {
 	name         string
@@ -193,8 +284,8 @@ type MockServiceAssembly struct {
 	initFunc     func(*ServiceRegistry) error
 	prepareFunc  func() error
 	startFunc    func() error
+	finalizeFunc func() error
 	shutdownFunc func() error
-	destroyed    bool
 }
 
 func (m *MockServiceAssembly) Name() string            { return m.name }
@@ -207,7 +298,9 @@ func (m *MockServiceAssembly) Init(ctx *InitContext) error {
 	return nil
 }
 func (m *MockServiceAssembly) Finalize() error {
-	m.destroyed = true
+	if m.finalizeFunc != nil {
+		return m.finalizeFunc()
+	}
 	return nil
 }
 

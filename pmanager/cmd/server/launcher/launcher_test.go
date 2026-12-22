@@ -14,6 +14,7 @@ package launcher
 
 import (
 	"context"
+	"net"
 	"strconv"
 	"testing"
 	"time"
@@ -60,4 +61,43 @@ func TestTestAgent_Integration(t *testing.T) {
 
 	// shut agent down
 	shutdownChannel <- struct{}{}
+}
+
+// An instance whose port is in use exits. Before, it kept running and consuming messages without serving its API.
+func TestLaunch_FailsWhenPortIsInUse(t *testing.T) {
+	fixtures.IsolateConfig(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	nt, err := natsfixtures.SetupNatsContainer(ctx, "test-orchestration-bucket")
+	require.NoError(t, err)
+	defer natsfixtures.TeardownNatsContainer(ctx, nt)
+
+	listener, err := net.Listen("tcp", ":0")
+	require.NoError(t, err)
+	defer listener.Close()
+
+	t.Setenv("PM_URI", nt.URI)
+	t.Setenv("PM_NATS_AUTH_ALLOWANONYMOUS", "true")
+	t.Setenv("PM_BUCKET", "cfm-bucket")
+	t.Setenv("PM_STREAM", streamName)
+	t.Setenv("PM_HTTPPORT", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+	t.Setenv("PM_AUTH_ENABLED", "false")
+	t.Setenv("PM_AUTH_ALLOWDISABLED", "true")
+
+	launched := make(chan any, 1)
+	go func() {
+		defer func() { launched <- recover() }()
+		Launch(make(chan struct{}))
+	}()
+
+	select {
+	case failure := <-launched:
+		launchErr, ok := failure.(error)
+		require.True(t, ok, "Launch must panic with an error, got %v", failure)
+		require.ErrorContains(t, launchErr, "failed to open the port of the HTTP server")
+	case <-ctx.Done():
+		t.Fatal("the Provision Manager kept running without a listener")
+	}
 }

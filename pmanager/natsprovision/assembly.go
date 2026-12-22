@@ -90,12 +90,18 @@ func (a *natsProvisionServiceAssembly) setupConsumer(ctx context.Context) (jetst
 	return consumer, nil
 }
 
+// Finalize stops fetching manifests and waits for the manifest that is being handled.
+func (a *natsProvisionServiceAssembly) Finalize() error {
+	if a.provisionHandler == nil {
+		return nil
+	}
+	return a.provisionHandler.Loop.Stop(natsclient.DefaultStopTimeout)
+}
+
+// Shutdown cancels a handler that did not finish in time. The NATS connection is closed by the assembly that provides it.
 func (a *natsProvisionServiceAssembly) Shutdown() error {
 	if a.processCancel != nil {
 		a.processCancel()
-	}
-	if a.natsClient != nil {
-		a.natsClient.Connection.Close()
 	}
 	return nil
 }

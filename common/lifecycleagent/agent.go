@@ -41,6 +41,7 @@ type eventAgentServiceAssembly[T any] struct {
 
 	natsClient *natsclient.NatsClient
 	cancel     context.CancelFunc
+	loop       *natsclient.FetchLoop
 }
 
 func (a *eventAgentServiceAssembly[T]) Name() string {
@@ -95,6 +96,7 @@ func (a *eventAgentServiceAssembly[T]) Start(startCtx *system.StartContext) erro
 
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
+	a.loop = &msgProcessor.Loop
 
 	go func() {
 		if err := msgProcessor.ProcessLoop(ctx, consumer); err != nil {
@@ -105,13 +107,23 @@ func (a *eventAgentServiceAssembly[T]) Start(startCtx *system.StartContext) erro
 	return nil
 }
 
-func (a *eventAgentServiceAssembly[T]) Shutdown() error {
-	if a.cancel != nil {
-		a.cancel()
+// Finalize stops fetching messages and waits for the message that is being handled.
+func (a *eventAgentServiceAssembly[T]) Finalize() error {
+	if a.loop == nil {
+		return nil
 	}
+	return a.loop.Stop(natsclient.DefaultStopTimeout)
+}
 
+// Shutdown closes the connection before it cancels a handler that did not finish in time: a handler that fails because it
+// was canceled can then no longer acknowledge its message, so the message is redelivered.
+func (a *eventAgentServiceAssembly[T]) Shutdown() error {
 	if a.natsClient != nil {
 		a.natsClient.Connection.Close()
+	}
+
+	if a.cancel != nil {
+		a.cancel()
 	}
 	return nil
 }

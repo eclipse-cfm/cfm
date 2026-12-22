@@ -285,3 +285,51 @@ func TestLifecycleAgent_ShutdownStopsProcessing(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	assert.Equal(t, int32(0), proc.calls.Load(), "no messages should be processed after shutdown")
 }
+
+// An event that is being handled when the agent is stopped is completed and acknowledged before the connection closes.
+func TestLifecycleAgent_ShutdownWaitsForEvent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), agentTestTimeout)
+	defer cancel()
+
+	nt, err := natsfixtures.SetupNatsContainer(ctx, bucket)
+	require.NoError(t, err)
+	defer natsfixtures.TeardownNatsContainer(ctx, nt)
+
+	subject := "events.shutdown.created"
+	setupAgentEnv(t, "shutdownagent", nt.URI)
+
+	release := make(chan struct{})
+	proc := &recordingProcessor{
+		received: make(chan lifecycleagent.EventContext[testEvent], 8),
+		onCall: func(int32) error {
+			<-release
+			return nil
+		},
+	}
+	shutdown := launchAgent(t, ctx, nt, "shutdownagent", subject, proc)
+
+	payload, err := json.Marshal(testEvent{ID: "evt-shutdown"})
+	require.NoError(t, err)
+	_, err = natsclient.NewMsgClient(nt.Client).Publish(ctx, subject, payload)
+	require.NoError(t, err)
+	select {
+	case <-proc.received:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for the event to be dispatched")
+	}
+
+	close(shutdown)
+	time.Sleep(300 * time.Millisecond) // let the shutdown reach the consumer loop
+	close(release)
+
+	// Without the acknowledgement the event stays pending until the AckWait of 30 seconds has passed
+	require.Eventually(t, func() bool {
+		consumer, err := nt.Client.JetStream.Consumer(ctx, streamName, "shutdownagent")
+		if err != nil {
+			return false
+		}
+		info, err := consumer.Info(ctx)
+		return err == nil && info.AckFloor.Consumer == 1 && info.NumAckPending == 0
+	}, 5*time.Second, pollInterval, "the event must be acknowledged")
+	assert.Equal(t, int32(1), proc.calls.Load())
+}

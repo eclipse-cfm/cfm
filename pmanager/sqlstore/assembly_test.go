@@ -42,7 +42,7 @@ func TestPostgresServiceAssembly_Init_Succeeds(t *testing.T) {
 	assembly := &PostgresServiceAssembly{}
 	err := assembly.Init(newInitContext(testDSN))
 	require.NoError(t, err)
-	require.NoError(t, assembly.Finalize())
+	require.NoError(t, assembly.Shutdown())
 }
 
 // TestPostgresServiceAssembly_Init_FailsWhenTablesCannotBeCreated verifies the fail-fast behavior:
@@ -58,7 +58,7 @@ func TestPostgresServiceAssembly_Init_FailsWhenTablesCannotBeCreated(t *testing.
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create tables")
-	require.NoError(t, assembly.Finalize())
+	require.NoError(t, assembly.Shutdown())
 }
 
 // TestPostgresServiceAssembly_Init_FailsWithoutDSN verifies Init errors when the DSN is not configured.
@@ -68,4 +68,17 @@ func TestPostgresServiceAssembly_Init_FailsWithoutDSN(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), dsnKey)
+}
+
+// TestPostgresServiceAssembly_ClosesDatabaseInShutdown verifies that the database stays usable while the other assemblies
+// are finalized, which is when they finish their requests and messages.
+func TestPostgresServiceAssembly_ClosesDatabaseInShutdown(t *testing.T) {
+	assembly := &PostgresServiceAssembly{}
+	require.NoError(t, assembly.Init(newInitContext(testDSN)))
+
+	require.NoError(t, assembly.Finalize())
+	require.NoError(t, assembly.db.PingContext(t.Context()))
+
+	require.NoError(t, assembly.Shutdown())
+	require.ErrorContains(t, assembly.db.PingContext(t.Context()), "database is closed")
 }

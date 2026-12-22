@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -88,7 +89,7 @@ func startTestRouter(t *testing.T, config *viper.Viper) string {
 		_, _ = w.Write([]byte("pong"))
 	})
 	require.NoError(t, assembly.Start(&ctx.StartContext))
-	t.Cleanup(func() { _ = assembly.Shutdown() })
+	t.Cleanup(func() { _ = assembly.Finalize() })
 	require.NotNil(t, assembly.listener, "the server must listen")
 
 	_, port, err := net.SplitHostPort(assembly.listener.Addr().String())
@@ -240,7 +241,7 @@ func TestRouterServiceAssembly_RejectsInvalidConfiguration(t *testing.T) {
 	require.NoError(t, assembly.Init(ctx))
 
 	require.ErrorContains(t, assembly.Start(&ctx.StartContext), "invalid "+ReadTimeoutKey)
-	require.NotPanics(t, func() { require.NoError(t, assembly.Shutdown()) })
+	require.NotPanics(t, func() { require.NoError(t, assembly.Finalize()) })
 }
 
 func TestRouterServiceAssembly_ServesPlainHTTPByDefault(t *testing.T) {
@@ -316,4 +317,77 @@ func TestRouterServiceAssembly_ServesCompleteRequestWithShortTimeouts(t *testing
 	require.NoError(t, err)
 	defer response.Body.Close()
 	assert.Equal(t, http.StatusOK, response.StatusCode)
+}
+
+// A port that is already in use fails the start, so that the process does not keep running without an API.
+func TestRouterServiceAssembly_FailsWhenPortIsInUse(t *testing.T) {
+	listener, err := net.Listen("tcp", ":0")
+	require.NoError(t, err)
+	defer listener.Close()
+	config := viper.New()
+	config.Set(PortKey, listener.Addr().(*net.TCPAddr).Port)
+	assembler := system.NewServiceAssembler(system.NoopMonitor{}, config, system.ProductionMode)
+	assembler.Register(&RouterServiceAssembly{})
+
+	require.ErrorContains(t, assembler.Assemble(), "failed to open the port of the HTTP server")
+}
+
+func TestRouterServiceAssembly_ReportsFailedServer(t *testing.T) {
+	config := viper.New()
+	config.Set(PortKey, 0)
+	router := &RouterServiceAssembly{}
+	assembler := system.NewServiceAssembler(system.NoopMonitor{}, config, system.ProductionMode)
+	assembler.Register(router)
+	require.NoError(t, assembler.Assemble())
+	t.Cleanup(func() { _ = assembler.Shutdown() })
+
+	require.NoError(t, router.listener.Close())
+
+	select {
+	case err := <-assembler.Failures():
+		require.ErrorContains(t, err, "HTTP server failed")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failure of the server was not reported")
+	}
+}
+
+// Stopping the server waits for a request in progress and is not reported as a failure.
+func TestRouterServiceAssembly_FinalizeWaitsForRequests(t *testing.T) {
+	config := viper.New()
+	config.Set(PortKey, 0)
+	router := &RouterServiceAssembly{}
+	assembler := system.NewServiceAssembler(system.NoopMonitor{}, config, system.ProductionMode)
+	assembler.Register(router)
+	handling, release := make(chan struct{}), make(chan struct{})
+	require.NoError(t, assembler.Assemble())
+	router.router.Get("/slow", func(w http.ResponseWriter, _ *http.Request) {
+		close(handling)
+		<-release
+		_, _ = w.Write([]byte("done"))
+	})
+
+	status := make(chan int, 1)
+	go func() {
+		response, err := http.Get("http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(router.listener.Addr().(*net.TCPAddr).Port)) + "/slow")
+		if err != nil {
+			status <- 0
+			return
+		}
+		defer response.Body.Close()
+		status <- response.StatusCode
+	}()
+	<-handling
+	finalized := make(chan error, 1)
+	go func() { finalized <- router.Finalize() }()
+
+	select {
+	case <-finalized:
+		t.Fatal("the server stopped before the request was finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+
+	require.NoError(t, <-finalized)
+	assert.Equal(t, http.StatusOK, <-status)
+	assert.Empty(t, assembler.Failures())
 }

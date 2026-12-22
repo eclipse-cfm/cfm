@@ -13,9 +13,60 @@
 package runtime
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/eclipse-cfm/cfm/common/system"
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// failingAssembly reports the failure, if any, once it is started, and counts how often it is shut down.
+type failingAssembly struct {
+	system.DefaultServiceAssembly
+	failure   error
+	shutdowns int
+}
+
+func (a *failingAssembly) Name() string { return "failing" }
+
+func (a *failingAssembly) Start(ctx *system.StartContext) error {
+	if a.failure != nil {
+		ctx.ReportFailure(a.failure)
+	}
+	return nil
+}
+
+func (a *failingAssembly) Shutdown() error {
+	a.shutdowns++
+	return nil
+}
+
+func TestAssembleAndLaunch_StopsWhenAnAssemblyFails(t *testing.T) {
+	assembly := &failingAssembly{failure: errors.New("listener failed")}
+	assembler := system.NewServiceAssembler(system.NoopMonitor{}, viper.New(), system.DebugMode)
+	assembler.Register(assembly)
+
+	require.PanicsWithError(t, "test failed: listener failed", func() {
+		AssembleAndLaunch(assembler, "test", system.NoopMonitor{}, make(chan struct{}))
+	})
+
+	assert.Equal(t, 1, assembly.shutdowns, "the runtime must be shut down before the process exits")
+}
+
+func TestAssembleAndLaunch_StopsOnSignal(t *testing.T) {
+	assembly := &failingAssembly{}
+	assembler := system.NewServiceAssembler(system.NoopMonitor{}, viper.New(), system.DebugMode)
+	assembler.Register(assembly)
+	shutdown := make(chan struct{})
+	close(shutdown)
+
+	require.NotPanics(t, func() { AssembleAndLaunch(assembler, "test", system.NoopMonitor{}, shutdown) })
+
+	assert.Equal(t, 1, assembly.shutdowns)
+}
 
 func TestCheckRequiredParams(t *testing.T) {
 	tests := []struct {
