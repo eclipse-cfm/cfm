@@ -103,7 +103,7 @@ type OrchestrationManifest struct {
 	Payload           map[string]any    `json:"payload,omitempty"`
 	// ReplyTo is the subject token the Provision Manager publishes the orchestration response to, so that each
 	// initiator receives its own responses. It is a single token without dots, see ValidateReplyTo. When it is empty,
-	// the response is published to the default response subject.
+	// the response is published to the default response subject, unless NoResponse is set.
 	ReplyTo string `json:"replyTo,omitempty" validate:"omitempty,replyto"`
 	// Namespace is the namespace of the manager that sends the manifest. The orchestration runs with the definitions of
 	// this namespace. It is a single token without dots, see ValidateNamespace. When it is empty, the Provision Manager
@@ -112,6 +112,9 @@ type OrchestrationManifest struct {
 	// CompensatedManifestID is set by the Provision Manager when it starts this orchestration to compensate a failed
 	// one. It is never read from serialized manifests, so external callers cannot claim to compensate an orchestration.
 	CompensatedManifestID string `json:"-"`
+	// NoResponse is set by the Provision Manager when nobody waits for the response of this orchestration, so that none
+	// is published. It is never read from serialized manifests.
+	NoResponse bool `json:"-"`
 }
 
 // OrchestrationResponse returned when a system deployment completes.

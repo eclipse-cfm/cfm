@@ -133,6 +133,8 @@ func (h *PMHandler) createOrchestration(w http.ResponseWriter, req *http.Request
 		return
 	}
 	manifest.Namespace = namespace
+	// A caller of the API reads the outcome from the API. Without a replyTo, nobody is known to consume a response.
+	manifest.NoResponse = manifest.ReplyTo == ""
 
 	orchestration, err := h.provisionManager.Start(req.Context(), &manifest)
 	if err != nil {

@@ -37,3 +37,8 @@ up to 5 minutes. After 25 redeliveries, which is about 100 minutes, the PM drops
 An update that the index can never store, such as a value that is too long for its column, is dropped at once with an
 error in the log. The PM rejects the IDs of such orchestrations when they are started, so this only concerns
 orchestrations that were started by an earlier version.
+
+The entry of a finished orchestration is removed together with its state after `orchestration.retention`, see
+[Clean-up of finished orchestrations](../nats/README.md#clean-up-of-finished-orchestrations). The clean-up finds the
+orchestrations through the index. Without Postgres, the index is lost when the PM restarts, so the state of
+orchestrations that finished before the restart is not removed.

@@ -336,12 +336,52 @@ Keep these in mind when setting limits:
 
 - A message that exceeds `stream.maxAge` is removed even if it was never processed, so the age must exceed the longest
   time an orchestration activity may wait in the stream.
-- The KV bucket holds the state of every orchestration and is not cleaned up. Once it reaches `kv.maxBytes`, writes
-  fail and orchestrations stop. The bucket has no TTL, because the Provision Manager uses its entries to de-duplicate
-  orchestration requests.
+- The KV bucket holds the state of every orchestration until the Provision Manager removes it, see
+  [Clean-up of finished orchestrations](#clean-up-of-finished-orchestrations). Once the bucket reaches `kv.maxBytes`,
+  writes fail and orchestrations stop. Do not set a TTL on the bucket: it would also remove orchestrations that are
+  still running but have not been updated for a while.
+- A response stays in the stream until a manager consumes it, see [Responses](#responses).
 
 For production deployments, prefer provisioning the streams and the bucket out of band, for example with
 [NACK](https://github.com/nats-io/nack) or a Helm job, so their configuration is under version control. Create them
 with the same name, subjects and retention policy that CFM uses: a work queue stream on `event.>` for orchestrations, a
 KV bucket with history 1, and an interest-based stream on the lifecycle event subjects. Changing replicas or limits
 later is then done on the server, for example with `nats stream edit`.
+
+### Clean-up of finished orchestrations
+
+The Provision Manager removes orchestrations that completed or failed longer ago than the retention. It removes their
+state from the KV bucket and their entry from the orchestration index, in all namespaces. Running orchestrations are
+never removed.
+
+| Key                       | Description                                                                                   |
+|---------------------------|-----------------------------------------------------------------------------------------------|
+| `orchestration.retention` | How long a finished orchestration is kept, e.g. `168h` (default `720h`, which is 30 days). `0` switches the clean-up off |
+
+- The clean-up runs when the Provision Manager starts and then every hour. Every replica runs it.
+- The retention is also the time in which a manifest ID is de-duplicated. After it, a manifest with the same ID starts a
+  new orchestration. Choose a retention that is longer than the time in which a manager may send a manifest again.
+- The API no longer returns an orchestration that was removed.
+- The clean-up starts with the first version that supports it. It then also removes orchestrations that finished before
+  the upgrade. To keep them, set the retention before the upgrade.
+- The user of the Provision Manager needs the permission to publish to `$JS.API.STREAM.PURGE.KV_<bucket>`. Without it
+  the Provision Manager still runs, but it logs a warning at every clean-up and removes nothing.
+- The state of orchestrations that is not in the index is not removed. This concerns orchestrations stored before
+  [namespaces](../namespaces.md#upgrading) were introduced, and those whose update could not be
+  [indexed](../postgres/README.md#orchestration-index).
+
+### Responses
+
+The response of an orchestration is kept in the stream until a manager consumes it. An orchestration that is started
+with the REST API without a `replyTo` publishes no response, since nobody is known to consume it. To receive one, set
+`replyTo`. The value `cfm-orchestration-response` selects the default response subject.
+
+The agent that finishes an orchestration publishes its response. An agent that is built with an earlier version of
+`pmanager/natsagent` publishes a response in every case, so update the agents too.
+
+Responses that are published but never consumed are only removed by `nats.jetstream.stream.maxAge`. Responses that piled
+up before the upgrade can be removed once, if no manager consumes the responses of the namespace:
+
+```sh
+nats stream purge <stream> --subject event.<namespace>.cfm-orchestration-response
+```

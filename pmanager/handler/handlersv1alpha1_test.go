@@ -37,9 +37,11 @@ type fakeProvisionManager struct {
 	api.ProvisionManager
 	orchestration *api.Orchestration
 	err           error
+	started       *model.OrchestrationManifest
 }
 
-func (f *fakeProvisionManager) Start(context.Context, *model.OrchestrationManifest) (*api.Orchestration, error) {
+func (f *fakeProvisionManager) Start(_ context.Context, manifest *model.OrchestrationManifest) (*api.Orchestration, error) {
+	f.started = manifest
 	return f.orchestration, f.err
 }
 
@@ -218,6 +220,38 @@ func TestCreateOrchestration_IDConflict(t *testing.T) {
 	router.ServeHTTP(w, createOrchestrationRequest())
 
 	assert.Equal(t, http.StatusConflict, w.Code)
+}
+
+// A response is only published for a caller that names the subject it receives the response on. The caller cannot set
+// this in another way.
+func TestCreateOrchestration_NoResponseWithoutReplyTo(t *testing.T) {
+	tests := []struct {
+		name       string
+		field      string
+		noResponse bool
+	}{
+		{"without replyTo", ``, true},
+		{"with an empty replyTo", `,"replyTo":""`, true},
+		{"with replyTo", `,"replyTo":"my-response"`, false},
+		{"with the default response subject", `,"replyTo":"cfm-orchestration-response"`, false},
+		{"set by the caller without replyTo", `,"noResponse":false`, true},
+		{"set by the caller with replyTo", `,"replyTo":"my-response","noResponse":true`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pm := &fakeProvisionManager{orchestration: newTestOrchestration()}
+			claims := &cfmauth.Claims{Subject: "client-1", Scopes: []string{scopePmWrite}}
+			router := newClaimsRouter(NewHandler(pm, nil, nil, system.NoopMonitor{}), claims)
+			body := `{"id":"orchestration-1","correlationId":"profile-1","orchestrationType":"vpa.deploy"` + tt.field + `}`
+
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/orchestrations", strings.NewReader(body)))
+
+			require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+			require.NotNil(t, pm.started)
+			assert.Equal(t, tt.noResponse, pm.started.NoResponse)
+		})
+	}
 }
 
 // A manifest whose ID or correlation ID cannot be stored is rejected before the orchestration is started

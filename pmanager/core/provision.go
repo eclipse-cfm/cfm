@@ -117,6 +117,7 @@ func (p provisionManager) Start(ctx context.Context, manifest *model.Orchestrati
 		orch.Namespace = namespace
 		orch.CompensatedOrchestrationID = manifest.CompensatedManifestID
 		orch.ReplyTo = manifest.ReplyTo
+		orch.NoResponse = manifest.NoResponse
 		err = p.orchestrator.Execute(ctx, orch)
 		if err != nil {
 			return executionError(err, orch.ID, manifestID)

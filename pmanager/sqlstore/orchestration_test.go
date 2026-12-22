@@ -494,6 +494,53 @@ func cleanupOrchestrationEntryTestData(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 }
 
+// The clean-up of finished orchestrations selects them in all namespaces by their state and state timestamp
+func TestNewOrchestrationEntryStore_SearchFinishedBefore(t *testing.T) {
+	setupOrchestrationEntryTable(t, testDB)
+	defer cleanupOrchestrationEntryTestData(t, testDB)
+
+	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	before, after := cutoff.Add(-time.Minute), cutoff.Add(time.Minute)
+
+	estore := newOrchestrationEntryStore()
+	ctx := context.Background()
+	tx, err := testDB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	txCtx := context.WithValue(ctx, sqlstore.SQLTransactionKey, tx)
+
+	for _, entry := range []*api.OrchestrationEntry{
+		{ID: "completed-before", State: api.OrchestrationStateCompleted, StateTimestamp: before},
+		{ID: "errored-before", State: api.OrchestrationStateErrored, StateTimestamp: before},
+		{ID: "completed-before", Namespace: "second", State: api.OrchestrationStateCompleted, StateTimestamp: before},
+		{ID: "initialized-before", State: api.OrchestrationStateInitialized, StateTimestamp: before},
+		{ID: "running-before", State: api.OrchestrationStateRunning, StateTimestamp: before},
+		{ID: "completed-after", State: api.OrchestrationStateCompleted, StateTimestamp: after},
+		{ID: "errored-after", State: api.OrchestrationStateErrored, StateTimestamp: after},
+	} {
+		entry.CreatedTimestamp = before
+		_, err := estore.Create(txCtx, entry)
+		require.NoError(t, err)
+	}
+
+	// the predicate of the cleaner in pmanager/natsorchestration
+	predicate := query.And(
+		query.In("state", api.OrchestrationStateCompleted, api.OrchestrationStateErrored),
+		query.Lt("stateTimestamp", cutoff))
+
+	find := func(options store.PaginationOptions) []string {
+		var keys []string
+		for entry, err := range estore.FindByPredicatePaginated(txCtx, predicate, options) {
+			require.NoError(t, err)
+			keys = append(keys, entry.GetID())
+		}
+		return keys
+	}
+	assert.Equal(t, []string{"default.completed-before", "default.errored-before", "second.completed-before"},
+		find(store.PaginationOptions{Limit: 100}))
+	assert.Equal(t, []string{"default.errored-before"}, find(store.PaginationOptions{Limit: 1, Offset: 1}))
+}
+
 // The fields that queries commonly filter on are indexed together with the namespace
 func TestOrchestrationEntriesTable_IndexesQueryFields(t *testing.T) {
 	setupOrchestrationEntryTable(t, testDB)
@@ -510,7 +557,7 @@ func TestOrchestrationEntriesTable_IndexesQueryFields(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 
-	for _, columns := range []string{"(namespace, correlation_id)", "(namespace, definition_id)", "(namespace, state)"} {
+	for _, columns := range []string{"(namespace, correlation_id)", "(namespace, definition_id)", "(namespace, state)", "(state_timestamp)"} {
 		found := false
 		for _, definition := range definitions {
 			if strings.HasSuffix(definition, columns) {

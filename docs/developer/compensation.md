@@ -123,7 +123,8 @@ key and its value must both be orchestration types in `activities`. When an orch
 reads the definition of the failed orchestration and starts an orchestration of the declared compensation type, which
 must come from the same template. The compensation orchestration runs in the namespace of the failed orchestration and
 receives its data as payload. It has the ID `<failed orchestration ID>-compensation`, so it is started only once, and it reports
-its result to the `replyTo` subject of the orchestration it compensates.
+its result to the `replyTo` subject of the orchestration it compensates. If that orchestration publishes no response,
+because it was started with the REST API without a `replyTo`, the compensation publishes none either.
 
 An orchestration type without an entry in `compensation` is not compensated. This also applies to a failed compensation
 orchestration: it is only compensated if its own type has an entry. The template is rejected if an orchestration type

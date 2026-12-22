@@ -290,8 +290,9 @@ func (w *OrchestrationIndexWatcher) startCompensationOrchestration(ctx context.C
 		Payload:               pData,
 		CompensatedManifestID: orchestration.ID,
 		// The compensation runs in the namespace of the failed orchestration and reports to its initiator
-		Namespace: namespace,
-		ReplyTo:   orchestration.ReplyTo,
+		Namespace:  namespace,
+		ReplyTo:    orchestration.ReplyTo,
+		NoResponse: orchestration.NoResponse,
 	}
 	compensation, err := w.provisionManager.Start(ctx, &manifest)
 	if err != nil {

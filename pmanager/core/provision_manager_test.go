@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -388,6 +389,37 @@ func TestProvisionManager_Start_RecordsReplyTo(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "second-manager-response", result.ReplyTo)
+}
+
+func TestProvisionManager_Start_RecordsNoResponse(t *testing.T) {
+	for _, noResponse := range []bool{true, false} {
+		t.Run(strconv.FormatBool(noResponse), func(t *testing.T) {
+			definitionStore := memorystore.NewDefinitionStore()
+			ctx := context.Background()
+			_, _ = definitionStore.StoreOrchestrationDefinition(ctx, createTestOrchestrationDefinition("test-type"))
+
+			mockOrch := mocks.NewMockOrchestrator(t)
+			mockOrch.EXPECT().GetOrchestration(mock.Anything, model.DefaultNamespace, "deployment").Return(nil, nil)
+			mockOrch.EXPECT().Execute(mock.Anything, mock.MatchedBy(func(orch *api.Orchestration) bool {
+				return orch.NoResponse == noResponse
+			})).Return(nil)
+
+			pm := &provisionManager{
+				orchestrator: mockOrch,
+				store:        definitionStore,
+				monitor:      &system.NoopMonitor{},
+				trxContext:   store.NoOpTransactionContext{},
+			}
+
+			_, err := pm.Start(ctx, &model.OrchestrationManifest{
+				ID:                "deployment",
+				OrchestrationType: "test-type",
+				NoResponse:        noResponse,
+			})
+
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestProvisionManager_Start_RejectsInvalidReplyTo(t *testing.T) {

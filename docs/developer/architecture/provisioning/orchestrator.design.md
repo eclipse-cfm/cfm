@@ -229,7 +229,8 @@ An orchestration is started with an `OrchestrationManifest`, sent to the subject
 - `namespace`: Optional. It must be the namespace of the subject or of the request when it is given.
 
 When the orchestration completes or fails, an `OrchestrationResponse` is published to
-`event.<namespace>.cfm-orchestration-response`, or to `event.<namespace>.<replyTo>`:
+`event.<namespace>.cfm-orchestration-response`, or to `event.<namespace>.<replyTo>`. No response is published for a
+manifest that was posted to the REST API without a `replyTo`:
 
 ```json
 {
