@@ -36,8 +36,8 @@ The commands are run from the root of the repository. They need Go and Docker.
    The API is served on port `8181` (`PM_HTTPPORT`).
 
    The Provision Manager also reads a configuration file named `pm` from `/etc/appname/`, `$HOME/.appname` and the
-   current directory. If such a file sets `postgres`, the Provision Manager uses Postgres. Set `CFM_CONFIG_DIR` to an
-   empty directory to ignore these files.
+   current directory. If such a file sets `postgres` to `true`, the Provision Manager uses Postgres. Set
+   `CFM_CONFIG_DIR` to an empty directory to ignore these files.
 
 3. Start the sample agent. It reads its configuration with the prefix `SAMPLEAGENT_`:
 
