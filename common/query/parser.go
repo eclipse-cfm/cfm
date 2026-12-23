@@ -206,50 +206,33 @@ func (pb *predicateBuilder) ExitAtomicPredicate(ctx *AtomicPredicateContext) {
 	}
 }
 
-// ExitCompoundPredicate builds a CompoundPredicate from the context
-func (pb *predicateBuilder) ExitCompoundPredicate(ctx *CompoundPredicateContext) {
-	if pb.err != nil {
+// ExitAndPredicate combines the terms of an AND expression
+func (pb *predicateBuilder) ExitAndPredicate(ctx *AndPredicateContext) {
+	pb.combine("AND", len(ctx.AllPrimaryPredicate()))
+}
+
+// ExitOrPredicate combines the terms of an OR expression. The grammar has already grouped the terms joined by AND, so
+// AND takes precedence over OR.
+func (pb *predicateBuilder) ExitOrPredicate(ctx *OrPredicateContext) {
+	pb.combine("OR", len(ctx.AllAndPredicate()))
+}
+
+// combine replaces the last count predicates on the stack with one compound predicate. A single predicate stays as it
+// is, because an expression with one term has no operator.
+func (pb *predicateBuilder) combine(operator string, count int) {
+	if pb.err != nil || count <= 1 {
+		return
+	}
+	if len(pb.stack) < count {
+		pb.err = fmt.Errorf("invalid parse state: expected %d predicates for %s, got %d", count, operator, len(pb.stack))
 		return
 	}
 
-	// If this is a parenthesized compound predicate with inner predicate, skip
-	if ctx.CompoundPredicate() != nil {
-		return
-	}
-
-	numAtomics := len(ctx.AllAtomicPredicate())
-
-	if numAtomics <= 1 {
-		// Single atomic predicate - already on stack
-		return
-	}
-
-	// Multiple atomic predicates - pop them in reverse order
-	predicates := make([]Predicate, numAtomics)
-	for i := numAtomics - 1; i >= 0; i-- {
+	predicates := make([]Predicate, count)
+	for i := count - 1; i >= 0; i-- {
 		predicates[i] = pb.Pop()
 	}
-
-	// Determine operator by checking for AND/OR tokens
-	var operator string
-	allANDs := ctx.AllAND()
-	allORs := ctx.AllOR()
-
-	if len(allANDs) > 0 {
-		operator = "AND"
-	} else if len(allORs) > 0 {
-		operator = "OR"
-	} else {
-		pb.err = fmt.Errorf("no operator found in compound predicate")
-		return
-	}
-
-	compoundPred := &CompoundPredicate{
-		Operator:   operator,
-		Predicates: predicates,
-	}
-
-	pb.Push(compoundPred)
+	pb.Push(&CompoundPredicate{Operator: operator, Predicates: predicates})
 }
 
 // getFieldPath extracts the field path from context
@@ -319,6 +302,10 @@ func (pb *predicateBuilder) parseBooleanValue(s string) bool {
 // parseOperator converts operator string to the Operator type
 func (pb *predicateBuilder) parseOperator(opStr string) Operator {
 	opUpper := strings.ToUpper(opStr)
+	// The grammar allows any whitespace between NOT and LIKE, including none
+	if rest, negated := strings.CutPrefix(opUpper, "NOT"); negated && strings.TrimSpace(rest) == "LIKE" {
+		return OpNotLike
+	}
 	switch opUpper {
 	case "=":
 		return OpEqual
@@ -334,8 +321,6 @@ func (pb *predicateBuilder) parseOperator(opStr string) Operator {
 		return OpLessEqual
 	case "LIKE":
 		return OpLike
-	case "NOT LIKE":
-		return OpNotLike
 	case "CONTAINS":
 		return OpContains
 	case "STARTS_WITH":

@@ -32,7 +32,6 @@ func newOrchestrationEntryStore() store.EntityStore[*api.OrchestrationEntry] {
 		WithFieldMappings(map[string]string{"id": "orchestration_id",
 			"correlationId":     "correlation_id",
 			"definitionId":      "definition_id",
-			"DefinitionID":      "definition_id",
 			"stateTimestamp":    "state_timestamp",
 			"createdTimestamp":  "created_timestamp",
 			"orchestrationType": "orchestration_type"})

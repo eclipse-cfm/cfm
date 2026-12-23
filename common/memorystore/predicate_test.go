@@ -355,7 +355,7 @@ func TestFindByPredicate_SimplePredicate_StringPatterns(t *testing.T) {
 	t.Run("LIKE operator", func(t *testing.T) {
 		store := setupComplexEntityStore(t)
 		ctx := context.Background()
-		predicate := query.Like("Name", "li")
+		predicate := query.Like("Name", "%li%")
 		results, err := collection.CollectAll(store.FindByPredicate(ctx, predicate))
 
 		require.NoError(t, err)

@@ -26,11 +26,23 @@ func (s *BaseQueryListener) EnterPredicate(ctx *PredicateContext) {}
 // ExitPredicate is called when production predicate is exited.
 func (s *BaseQueryListener) ExitPredicate(ctx *PredicateContext) {}
 
-// EnterCompoundPredicate is called when production compoundPredicate is entered.
-func (s *BaseQueryListener) EnterCompoundPredicate(ctx *CompoundPredicateContext) {}
+// EnterOrPredicate is called when production orPredicate is entered.
+func (s *BaseQueryListener) EnterOrPredicate(ctx *OrPredicateContext) {}
 
-// ExitCompoundPredicate is called when production compoundPredicate is exited.
-func (s *BaseQueryListener) ExitCompoundPredicate(ctx *CompoundPredicateContext) {}
+// ExitOrPredicate is called when production orPredicate is exited.
+func (s *BaseQueryListener) ExitOrPredicate(ctx *OrPredicateContext) {}
+
+// EnterAndPredicate is called when production andPredicate is entered.
+func (s *BaseQueryListener) EnterAndPredicate(ctx *AndPredicateContext) {}
+
+// ExitAndPredicate is called when production andPredicate is exited.
+func (s *BaseQueryListener) ExitAndPredicate(ctx *AndPredicateContext) {}
+
+// EnterPrimaryPredicate is called when production primaryPredicate is entered.
+func (s *BaseQueryListener) EnterPrimaryPredicate(ctx *PrimaryPredicateContext) {}
+
+// ExitPrimaryPredicate is called when production primaryPredicate is exited.
+func (s *BaseQueryListener) ExitPrimaryPredicate(ctx *PrimaryPredicateContext) {}
 
 // EnterAtomicPredicate is called when production atomicPredicate is entered.
 func (s *BaseQueryListener) EnterAtomicPredicate(ctx *AtomicPredicateContext) {}

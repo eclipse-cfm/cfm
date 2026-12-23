@@ -23,6 +23,14 @@ The query language supports both simple and complex query expressions.
 
 `field operator value`
 
+### Field Names
+
+A field is named as in the JSON that the API returns, for example `definitionId` or `orchestrationType`. The case of the
+name does not matter. The names of the Go fields, such as `DefinitionID`, work as well.
+
+A dot leads to a nested field, for example `properties.group`. In a JSONB column of Postgres, the case of the names
+after the first dot does matter, so use the JSON name as it is written.
+
 ### Comparison Operators
 
 | Operator | Meaning               | Example              |
@@ -38,10 +46,20 @@ The query language supports both simple and complex query expressions.
 
 | Operator    | Meaning                        | Example                       |
 |-------------|--------------------------------|-------------------------------|
-| LIKE        | Pattern matching (database)    | name LIKE 'John%'             |
-| CONTAINS    | Substring contains (in-memory) | description CONTAINS 'urgent' |
+| LIKE        | Pattern matching               | name LIKE 'John%'             |
+| NOT LIKE    | Negated pattern matching       | name NOT LIKE 'John%'         |
+| CONTAINS    | Substring matching             | description CONTAINS 'urgent' |
 | STARTS_WITH | Prefix matching                | code STARTS_WITH 'ERR'        |
 | ENDS_WITH   | Suffix matching                | filename ENDS_WITH '.log'     |
+
+All string operators are case-sensitive, and behave the same in the in-memory store and in Postgres:
+
+- A `LIKE` pattern has to match the whole value. `%` stands for any number of characters and `_` for exactly one. A
+  backslash makes the next character an ordinary one, for example `discount LIKE '50\%'`.
+- `CONTAINS`, `STARTS_WITH` and `ENDS_WITH` take plain text, in which `%` and `_` have no special meaning.
+- A field without a value never matches, not even for `NOT LIKE`.
+- For an array, it is enough that one element matches.
+- A value that is not text, such as a number, is compared by its text.
 
 ## Collection Operations
 
@@ -72,6 +90,12 @@ Combine multiple conditions using logical operators:
 **Nested Expressions** with parentheses:
 
 `(status = 'active' OR status = 'pending') AND priority > 5`
+
+**Precedence** - `AND` binds tighter than `OR`, as in SQL. These two are the same:
+
+`status = 'active' OR status = 'pending' AND priority > 5`
+
+`status = 'active' OR (status = 'pending' AND priority > 5)`
 
 ### Limits
 
@@ -234,7 +258,10 @@ Predicate Object → SQL WHERE Clause → Postgres Query
 | \>                 | column > value                                      |
 | IN                 | column IN (...)                                     |
 | LIKE               | column LIKE pattern                                 |
-| CONTAINS           | column::text @> value (JSONB) or substring matching |
+| NOT LIKE           | column NOT LIKE pattern                             |
+| CONTAINS           | column LIKE '%value%', wildcards in value escaped   |
+| STARTS_WITH        | column LIKE 'value%', wildcards in value escaped    |
+| ENDS_WITH          | column LIKE '%value', wildcards in value escaped    |
 | IS NULL            | column IS NULL                                      |
 
 ### Example Translation
@@ -362,7 +389,12 @@ builder := sqlstore.NewPostgresJSONBBuilder().WithJSONBFields("vpas", "activitie
 | `NOT IN`            | Array of values                   | All types          | Exclude multiple values     |
 | `IS NULL`           | NULL check                        | All types          | Missing field detection     |
 | `IS NOT NULL`       | NOT NULL check                    | All types          | Field presence check        |
-| `@>` (Contains)     | JSONB contains operator           | Scalar             | Document/object containment |
+| String operators    | `LIKE` on the text of the value   | All types          | Matching a part of a value  |
+| `@>` (Contains)     | JSONB contains operator           | Scalar, Array      | Document/object containment |
+
+`CONTAINS` becomes `@>` only when it is used on a whole JSONB column of objects, without a path. The value then has to be
+a JSON document, and the in-memory store does not support this form. With a path, for example
+`metadata.environment CONTAINS 'prod'`, and on an array of scalar values, it matches a part of the text.
 
 ### Query Examples
 

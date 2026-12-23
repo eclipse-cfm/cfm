@@ -14,6 +14,9 @@ package query
 
 import (
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestParseAtomicPredicate tests parsing of basic atomic predicates
@@ -558,5 +561,54 @@ func BenchmarkParsePredicate(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = ParsePredicate(input)
+	}
+}
+
+// TestParse_Precedence checks the structure of parsed predicates: AND binds tighter than OR, and parentheses can group
+// any part of a predicate.
+func TestParse_Precedence(t *testing.T) {
+	a, b, c, d := Eq("a", int64(1)), Eq("b", int64(2)), Eq("c", int64(3)), Eq("d", int64(4))
+
+	tests := []struct {
+		input string
+		want  Predicate
+	}{
+		{"a = 1 AND b = 2 AND c = 3", And(a, b, c)},
+		{"a = 1 OR b = 2 OR c = 3", Or(a, b, c)},
+		{"a = 1 OR b = 2 AND c = 3", Or(a, And(b, c))},
+		{"a = 1 AND b = 2 OR c = 3", Or(And(a, b), c)},
+		{"a = 1 AND b = 2 OR c = 3 AND d = 4", Or(And(a, b), And(c, d))},
+		{"a = 1 OR b = 2 AND c = 3 OR d = 4", Or(a, And(b, c), d)},
+		{"a = 1 OR (b = 2 AND c = 3)", Or(a, And(b, c))},
+		{"(a = 1 OR b = 2) AND c = 3", And(Or(a, b), c)},
+		{"a = 1 AND (b = 2 OR c = 3)", And(a, Or(b, c))},
+		{"(a = 1 OR b = 2) AND (c = 3 OR d = 4)", And(Or(a, b), Or(c, d))},
+		{"a = 1 AND (b = 2 OR (c = 3 AND d = 4))", And(a, Or(b, And(c, d)))},
+		{"(a = 1)", a},
+		{"((a = 1 AND b = 2))", And(a, b)},
+		{"a = 1 or b = 2 and c = 3", Or(a, And(b, c))},
+	}
+	for _, tc := range tests {
+		t.Run(tc.input, func(t *testing.T) {
+			predicate, err := ParsePredicate(tc.input)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, predicate)
+		})
+	}
+
+	for _, input := range []string{"a = 1 AND", "OR a = 1", "a = 1 AND OR b = 2", "(a = 1", "a = 1)", "()", "a = 1 (b = 2)"} {
+		t.Run("invalid: "+input, func(t *testing.T) {
+			_, err := ParsePredicate(input)
+			require.ErrorContains(t, err, "parse error")
+		})
+	}
+}
+
+// TestParse_NotLike checks that the whitespace in NOT LIKE does not matter.
+func TestParse_NotLike(t *testing.T) {
+	for _, operator := range []string{"NOT LIKE", "not like", "NOT  LIKE", "NOT\n\tLIKE", "NOTLIKE"} {
+		predicate, err := ParsePredicate("a " + operator + " 'x%'")
+		require.NoError(t, err, operator)
+		assert.Equal(t, NewComparison("a", OpNotLike, "x%"), predicate, operator)
 	}
 }
