@@ -309,7 +309,8 @@ The `ActivityResult` indicates the following actions to be taken:
 - **ActivityResultRetryError** - A recoverable error was raised and the message is negatively acknowledged so that it
   can be redelivered. After too many retries the orchestration is put into the error state.
 - **ActivityResultFatalError** - A fatal error was raised, the orchestration is put into the error state, and the
-  message is acknowledged so it will not be redelivered.
+  message is acknowledged so it will not be redelivered. The failure is only reported to the initiator once the error
+  state is stored. If storing it fails, the message is redelivered and the activity runs again.
 
 The `ActivityContext` gives the processor access to the orchestration:
 
