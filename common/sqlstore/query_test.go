@@ -114,7 +114,7 @@ func TestBuildSimplePredicateSQL(t *testing.T) {
 				Operator: query.OpLike,
 				Value:    "%@example.com",
 			},
-			expectedSQL:  "email LIKE ?",
+			expectedSQL:  "email LIKE ? ESCAPE '\\'",
 			expectedArgs: []any{"%@example.com"},
 		},
 		{
@@ -124,7 +124,7 @@ func TestBuildSimplePredicateSQL(t *testing.T) {
 				Operator: query.OpNotLike,
 				Value:    "%.local",
 			},
-			expectedSQL:  "domain NOT LIKE ?",
+			expectedSQL:  "domain NOT LIKE ? ESCAPE '\\'",
 			expectedArgs: []any{"%.local"},
 		},
 		{
@@ -164,8 +164,8 @@ func TestBuildSimplePredicateSQL(t *testing.T) {
 				Operator: query.OpContains,
 				Value:    "important",
 			},
-			expectedSQL:  "description CONTAINS ?",
-			expectedArgs: []any{"important"},
+			expectedSQL:  "description LIKE ? ESCAPE '\\'",
+			expectedArgs: []any{"%important%"},
 		},
 		{
 			name: "STARTS_WITH operator",
@@ -174,8 +174,8 @@ func TestBuildSimplePredicateSQL(t *testing.T) {
 				Operator: query.OpStartsWith,
 				Value:    "ERR_",
 			},
-			expectedSQL:  "code STARTS_WITH ?",
-			expectedArgs: []any{"ERR_"},
+			expectedSQL:  "code LIKE ? ESCAPE '\\'",
+			expectedArgs: []any{`ERR\_%`},
 		},
 		{
 			name: "ENDS_WITH operator",
@@ -184,8 +184,8 @@ func TestBuildSimplePredicateSQL(t *testing.T) {
 				Operator: query.OpEndsWith,
 				Value:    ".txt",
 			},
-			expectedSQL:  "filename ENDS_WITH ?",
-			expectedArgs: []any{".txt"},
+			expectedSQL:  "filename LIKE ? ESCAPE '\\'",
+			expectedArgs: []any{"%.txt"},
 		},
 	}
 

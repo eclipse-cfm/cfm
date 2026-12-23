@@ -10,8 +10,14 @@ type QueryVisitor interface {
 	// Visit a parse tree produced by QueryParser#predicate.
 	VisitPredicate(ctx *PredicateContext) interface{}
 
-	// Visit a parse tree produced by QueryParser#compoundPredicate.
-	VisitCompoundPredicate(ctx *CompoundPredicateContext) interface{}
+	// Visit a parse tree produced by QueryParser#orPredicate.
+	VisitOrPredicate(ctx *OrPredicateContext) interface{}
+
+	// Visit a parse tree produced by QueryParser#andPredicate.
+	VisitAndPredicate(ctx *AndPredicateContext) interface{}
+
+	// Visit a parse tree produced by QueryParser#primaryPredicate.
+	VisitPrimaryPredicate(ctx *PrimaryPredicateContext) interface{}
 
 	// Visit a parse tree produced by QueryParser#atomicPredicate.
 	VisitAtomicPredicate(ctx *AtomicPredicateContext) interface{}

@@ -14,6 +14,9 @@ package query
 
 import (
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Test structures for GetFieldValue tests
@@ -430,7 +433,7 @@ func TestCompareValues_StringOperations(t *testing.T) {
 			name:         "like operator",
 			op:           OpLike,
 			fieldValue:   "test string",
-			compareValue: "string",
+			compareValue: "%string",
 			expected:     true,
 		},
 		{
@@ -1038,5 +1041,35 @@ func TestGetFieldValue_NestedMapAccess(t *testing.T) {
 				t.Errorf("GetFieldValue() = %v, want %v", result, tt.expected)
 			}
 		})
+	}
+}
+
+// TestGetFieldValue_JSONName checks that a field is found by its Go name and by the name in its json tag.
+func TestGetFieldValue_JSONName(t *testing.T) {
+	type nested struct {
+		CountryCode string `json:"country"`
+	}
+	type entity struct {
+		Category string `json:"kind,omitempty"`
+		Hidden   string `json:"-"`
+		Location nested `json:"address"`
+		private  string `json:"secret"` //nolint:govet // the tag has no effect, which is what the test checks
+	}
+	obj := &entity{Category: "a", Hidden: "b", Location: nested{CountryCode: "AT"}, private: "c"}
+
+	for path, want := range map[string]string{
+		"Category":             "a",
+		"kind":                 "a",
+		"KIND":                 "a",
+		"address.country":      "AT",
+		"Location.CountryCode": "AT",
+	} {
+		value, err := GetFieldValue(obj, path)
+		require.NoError(t, err, path)
+		assert.Equal(t, want, value, path)
+	}
+	for _, path := range []string{"-", "secret", "unknown"} {
+		_, err := GetFieldValue(obj, path)
+		require.Error(t, err, path)
 	}
 }

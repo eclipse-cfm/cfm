@@ -97,10 +97,27 @@ func getFieldValueCaseInsensitive(val reflect.Value, fieldName string) (reflect.
 	})
 
 	if !found {
+		field, found = fieldByJSONName(val.Type(), fieldName)
+	}
+	if !found {
 		return reflect.Value{}, fmt.Errorf("field %s not found", fieldName)
 	}
 
 	return val.FieldByIndex(field.Index), nil
+}
+
+// fieldByJSONName returns the exported field of a struct type that has the given name in its json tag, ignoring case.
+func fieldByJSONName(structType reflect.Type, name string) (reflect.StructField, bool) {
+	for _, field := range reflect.VisibleFields(structType) {
+		if !field.IsExported() {
+			continue
+		}
+		jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if jsonName != "" && jsonName != "-" && strings.EqualFold(jsonName, name) {
+			return field, true
+		}
+	}
+	return reflect.StructField{}, false
 }
 
 // CompareValues compares two values based on an Operator
@@ -157,12 +174,8 @@ func compareValueForSingleElement(op Operator, fieldValue, compareValue any) boo
 		return inSlice(fieldValue, compareValue)
 	case OpNotIn:
 		return !inSlice(fieldValue, compareValue)
-	case OpLike, OpContains:
-		return strings.Contains(toString(fieldValue), toString(compareValue))
-	case OpStartsWith:
-		return strings.HasPrefix(toString(fieldValue), toString(compareValue))
-	case OpEndsWith:
-		return strings.HasSuffix(toString(fieldValue), toString(compareValue))
+	case OpLike, OpNotLike, OpContains, OpStartsWith, OpEndsWith:
+		return compareText(op, fieldValue, compareValue)
 	case OpIsNull:
 		return fieldValue == nil
 	case OpIsNotNull:

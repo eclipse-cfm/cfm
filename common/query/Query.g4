@@ -16,14 +16,22 @@ grammar Query;
 // Defines the grammar for CFM queries
 
 predicate
-    : compoundPredicate EOF
-    | atomicPredicate EOF
+    : orPredicate EOF
     | TRUE_KEYWORD EOF
     ;
 
-compoundPredicate
-    : atomicPredicate ((AND | OR) atomicPredicate)+
-    | '(' compoundPredicate ')'
+// AND binds tighter than OR
+orPredicate
+    : andPredicate (OR andPredicate)*
+    ;
+
+andPredicate
+    : primaryPredicate (AND primaryPredicate)*
+    ;
+
+primaryPredicate
+    : atomicPredicate
+    | LPAREN orPredicate RPAREN
     ;
 
 atomicPredicate

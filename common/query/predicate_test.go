@@ -290,7 +290,7 @@ func TestAtomicPredicate_Matches_StringPatterns(t *testing.T) {
 	}{
 		{
 			name:      "LIKE - match",
-			predicate: Like("Name", "ice"),
+			predicate: Like("Name", "%ice%"),
 			expected:  true,
 		},
 		{

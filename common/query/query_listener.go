@@ -10,8 +10,14 @@ type QueryListener interface {
 	// EnterPredicate is called when entering the predicate production.
 	EnterPredicate(c *PredicateContext)
 
-	// EnterCompoundPredicate is called when entering the compoundPredicate production.
-	EnterCompoundPredicate(c *CompoundPredicateContext)
+	// EnterOrPredicate is called when entering the orPredicate production.
+	EnterOrPredicate(c *OrPredicateContext)
+
+	// EnterAndPredicate is called when entering the andPredicate production.
+	EnterAndPredicate(c *AndPredicateContext)
+
+	// EnterPrimaryPredicate is called when entering the primaryPredicate production.
+	EnterPrimaryPredicate(c *PrimaryPredicateContext)
 
 	// EnterAtomicPredicate is called when entering the atomicPredicate production.
 	EnterAtomicPredicate(c *AtomicPredicateContext)
@@ -40,8 +46,14 @@ type QueryListener interface {
 	// ExitPredicate is called when exiting the predicate production.
 	ExitPredicate(c *PredicateContext)
 
-	// ExitCompoundPredicate is called when exiting the compoundPredicate production.
-	ExitCompoundPredicate(c *CompoundPredicateContext)
+	// ExitOrPredicate is called when exiting the orPredicate production.
+	ExitOrPredicate(c *OrPredicateContext)
+
+	// ExitAndPredicate is called when exiting the andPredicate production.
+	ExitAndPredicate(c *AndPredicateContext)
+
+	// ExitPrimaryPredicate is called when exiting the primaryPredicate production.
+	ExitPrimaryPredicate(c *PrimaryPredicateContext)
 
 	// ExitAtomicPredicate is called when exiting the atomicPredicate production.
 	ExitAtomicPredicate(c *AtomicPredicateContext)

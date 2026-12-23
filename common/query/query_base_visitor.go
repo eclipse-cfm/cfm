@@ -11,7 +11,15 @@ func (v *BaseQueryVisitor) VisitPredicate(ctx *PredicateContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 
-func (v *BaseQueryVisitor) VisitCompoundPredicate(ctx *CompoundPredicateContext) interface{} {
+func (v *BaseQueryVisitor) VisitOrPredicate(ctx *OrPredicateContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseQueryVisitor) VisitAndPredicate(ctx *AndPredicateContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseQueryVisitor) VisitPrimaryPredicate(ctx *PrimaryPredicateContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 

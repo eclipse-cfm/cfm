@@ -65,9 +65,26 @@ func buildSimplePredicateSQL(predicate *query.AtomicPredicate) (string, []any) {
 		}
 		sql := fmt.Sprintf("%s %s (%s)", predicate.Field, predicate.Operator, strings.Join(placeholders, ","))
 		return sql, values
+	case query.OpLike, query.OpNotLike, query.OpContains, query.OpStartsWith, query.OpEndsWith:
+		operator, arg := likeCondition(predicate)
+		// ANSI SQL has no default escape character
+		return fmt.Sprintf(`%s %s ? ESCAPE '\'`, predicate.Field, operator), []any{arg}
 	default:
 		return fmt.Sprintf("%s %s ?", predicate.Field, predicate.Operator), []any{predicate.Value}
 	}
+}
+
+// likeCondition returns the SQL operator and the argument for LIKE, NOT LIKE, CONTAINS,
+// STARTS_WITH and ENDS_WITH. A missing value stays NULL, so that the condition matches nothing.
+func likeCondition(predicate *query.AtomicPredicate) (string, any) {
+	operator := "LIKE"
+	if predicate.Operator == query.OpNotLike {
+		operator = "NOT LIKE"
+	}
+	if predicate.Value == nil {
+		return operator, nil
+	}
+	return operator, query.LikePattern(predicate.Operator, predicate.Value)
 }
 
 func buildCompoundPredicateSQL(predicate *query.CompoundPredicate) (string, []any) {
@@ -108,7 +125,7 @@ type JSONBSQLBuilder interface {
 	// WithJSONBFieldTypes configures JSONB field types
 	WithJSONBFieldTypes(fieldTypes map[string]JSONBFieldType) JSONBSQLBuilder
 
-	// WithFieldMappings configures field name to column name mappings
+	// WithFieldMappings configures field name to column name mappings. The case of a field name does not matter.
 	WithFieldMappings(mappings map[string]string) JSONBSQLBuilder
 
 	// BuildSQL converts a predicate to SQL WHERE clause and arguments
@@ -155,9 +172,11 @@ func (b *PostgresJSONBBuilder) WithJSONBFieldTypes(fieldTypes map[string]JSONBFi
 	return b
 }
 
+// WithFieldMappings configures field name to column name mappings. The case of a field name does not matter, as in the
+// in-memory store.
 func (b *PostgresJSONBBuilder) WithFieldMappings(mappings map[string]string) JSONBSQLBuilder {
-	for k, v := range mappings {
-		b.fieldMappings[k] = v
+	for field, column := range mappings {
+		b.fieldMappings[strings.ToLower(field)] = column
 	}
 	return b
 }
@@ -214,7 +233,7 @@ func (b *PostgresJSONBBuilder) buildCompoundPredicateSQL(predicate *query.Compou
 // buildStandardPredicateSQL builds SQL for non-JSONB fields using Postgres placeholders
 func (b *PostgresJSONBBuilder) buildStandardPredicateSQL(predicate *query.AtomicPredicate, paramCounter *int) (string, []any, int) {
 	field := string(predicate.Field)
-	mappedName, found := b.fieldMappings[field]
+	mappedName, found := b.fieldMappings[strings.ToLower(field)]
 	if found {
 		field = mappedName
 	}
@@ -232,6 +251,11 @@ func (b *PostgresJSONBBuilder) buildStandardPredicateSQL(predicate *query.Atomic
 		}
 		sql := fmt.Sprintf("%s %s (%s)", field, predicate.Operator, strings.Join(placeholders, ","))
 		return sql, values, *paramCounter
+	case query.OpLike, query.OpNotLike, query.OpContains, query.OpStartsWith, query.OpEndsWith:
+		*paramCounter++
+		operator, arg := likeCondition(predicate)
+		// The cast allows columns that are not text, such as numbers. A backslash is the default escape character.
+		return fmt.Sprintf("%s::text %s $%d", field, operator, *paramCounter), []any{arg}, *paramCounter
 	default:
 		*paramCounter++
 		return fmt.Sprintf("%s %s $%d", field, predicate.Operator, *paramCounter), []any{predicate.Value}, *paramCounter
@@ -257,11 +281,9 @@ func (b *PostgresJSONBBuilder) tryBuildJSONBSQL(predicate *query.AtomicPredicate
 
 	// If it's just a root field with no nested path
 	if len(parts) == 1 {
-		mappedField := parts[0]
-		if mappedName, found := b.fieldMappings[mappedField]; found {
+		mappedField := rootField
+		if mappedName, found := b.fieldMappings[rootField]; found {
 			mappedField = mappedName
-		} else {
-			mappedField = rootField
 		}
 		sql, args := b.buildJSONBCondition(mappedField, []string{}, fieldType, predicate, paramCounter)
 		return sql, args, true
@@ -270,7 +292,7 @@ func (b *PostgresJSONBBuilder) tryBuildJSONBSQL(predicate *query.AtomicPredicate
 	// Build the JSONB path: parts[1:] contains the nested path (preserve original casing)
 	path := parts[1:]
 	mappedRoot := rootField
-	if mappedName, found := b.fieldMappings[parts[0]]; found {
+	if mappedName, found := b.fieldMappings[rootField]; found {
 		mappedRoot = mappedName
 	}
 	sql, args := b.buildJSONBCondition(mappedRoot, path, fieldType, predicate, paramCounter)
@@ -308,7 +330,12 @@ func (b *PostgresJSONBBuilder) buildJSONBCondition(
 	case query.OpGreaterEqual:
 		return b.buildJSONBComparison(rootField, path, fieldType, ">=", predicate.Value, paramCounter)
 	case query.OpContains:
-		return b.buildJSONBContains(rootField, path, fieldType, predicate.Value, paramCounter)
+		if len(path) == 0 && fieldType != JSONBFieldTypeArrayOfScalars {
+			return b.buildJSONBContains(rootField, predicate.Value, paramCounter)
+		}
+		return b.buildJSONBLike(rootField, path, fieldType, predicate, paramCounter)
+	case query.OpLike, query.OpNotLike, query.OpStartsWith, query.OpEndsWith:
+		return b.buildJSONBLike(rootField, path, fieldType, predicate, paramCounter)
 	default:
 		// For unsupported operators, treat as a regular field
 		*paramCounter++
@@ -517,24 +544,42 @@ func (b *PostgresJSONBBuilder) buildJSONBNotIn(field string, path []string, fiel
 	return sql, values
 }
 
-// buildJSONBContains builds a JSONB contains query
-func (b *PostgresJSONBBuilder) buildJSONBContains(field string, path []string, fieldType JSONBFieldType, value any, paramCounter *int) (string, []any) {
+// buildJSONBContains builds a JSONB containment query for a whole column, where the value is a JSON document
+func (b *PostgresJSONBBuilder) buildJSONBContains(field string, value any, paramCounter *int) (string, []any) {
 	*paramCounter++
+	return fmt.Sprintf("%s @> $%d", field, *paramCounter), []any{value}
+}
 
-	var jsonPath string
-	if fieldType == JSONBFieldTypeScalar {
-		if len(path) == 0 {
-			jsonPath = field
-		} else {
-			jsonPath = b.buildJSONBAccessor(field, path, false)
-		}
-	} else {
-		// For array types, use the field directly (contains operates on the array)
-		jsonPath = field
+// buildJSONBLike builds a condition for a string operator, see likeCondition. For arrays, at least one element must meet it.
+func (b *PostgresJSONBBuilder) buildJSONBLike(field string, path []string, fieldType JSONBFieldType, predicate *query.AtomicPredicate, paramCounter *int) (string, []any) {
+	*paramCounter++
+	operator, arg := likeCondition(predicate)
+	condition := func(text string) string {
+		return fmt.Sprintf("%s %s $%d", text, operator, *paramCounter)
 	}
 
-	sql := fmt.Sprintf("%s @> $%d", jsonPath, *paramCounter)
-	return sql, []any{value}
+	switch {
+	case fieldType == JSONBFieldTypeMapOfArrays && len(path) > 0:
+		return fmt.Sprintf(
+			"EXISTS (SELECT 1 FROM jsonb_array_elements_text(%s) elem WHERE %s)",
+			b.buildJSONBAccessor(field, path, false),
+			condition("elem"),
+		), []any{arg}
+	case fieldType == JSONBFieldTypeScalar || fieldType == JSONBFieldTypeMapOfArrays:
+		text := field + "::text"
+		if len(path) > 0 {
+			text = b.buildJSONBAccessor(field, path, true)
+		}
+		return condition(text), []any{arg}
+	case len(path) == 0:
+		return fmt.Sprintf("EXISTS (SELECT 1 FROM jsonb_array_elements_text(%s) elem WHERE %s)", field, condition("elem")), []any{arg}
+	default:
+		return fmt.Sprintf(
+			"EXISTS (SELECT 1 FROM jsonb_array_elements(%s) elem WHERE %s)",
+			field,
+			condition(b.buildArrayElementAccessor(path, true)),
+		), []any{arg}
+	}
 }
 
 // buildJSONBPath builds the Postgres JSONB path for a nested field

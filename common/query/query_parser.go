@@ -42,52 +42,57 @@ func queryParserInit() {
 		"STRING", "NUMBER", "DIGIT", "IDENTIFIER", "WS",
 	}
 	staticData.RuleNames = []string{
-		"predicate", "compoundPredicate", "atomicPredicate", "fieldPath", "comparisonOperator",
-		"value", "valueList", "stringValue", "numericValue", "booleanValue",
+		"predicate", "orPredicate", "andPredicate", "primaryPredicate", "atomicPredicate",
+		"fieldPath", "comparisonOperator", "value", "valueList", "stringValue",
+		"numericValue", "booleanValue",
 	}
 	staticData.PredictionContextCache = antlr.NewPredictionContextCache()
 	staticData.serializedATN = []int32{
-		4, 1, 28, 102, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
-		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 1, 0, 1,
-		0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 3, 0, 29, 8, 0, 1, 1, 1, 1, 1, 1,
-		4, 1, 34, 8, 1, 11, 1, 12, 1, 35, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 42, 8,
-		1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
-		2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
-		2, 1, 2, 1, 2, 3, 2, 70, 8, 2, 1, 3, 1, 3, 1, 3, 5, 3, 75, 8, 3, 10, 3,
-		12, 3, 78, 9, 3, 1, 4, 1, 4, 1, 5, 1, 5, 1, 5, 1, 5, 3, 5, 86, 8, 5, 1,
-		6, 1, 6, 1, 6, 5, 6, 91, 8, 6, 10, 6, 12, 6, 94, 9, 6, 1, 7, 1, 7, 1, 8,
-		1, 8, 1, 9, 1, 9, 1, 9, 0, 0, 10, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 0,
-		3, 1, 0, 1, 2, 1, 0, 9, 19, 1, 0, 7, 8, 104, 0, 28, 1, 0, 0, 0, 2, 41,
-		1, 0, 0, 0, 4, 69, 1, 0, 0, 0, 6, 71, 1, 0, 0, 0, 8, 79, 1, 0, 0, 0, 10,
-		85, 1, 0, 0, 0, 12, 87, 1, 0, 0, 0, 14, 95, 1, 0, 0, 0, 16, 97, 1, 0, 0,
-		0, 18, 99, 1, 0, 0, 0, 20, 21, 3, 2, 1, 0, 21, 22, 5, 0, 0, 1, 22, 29,
-		1, 0, 0, 0, 23, 24, 3, 4, 2, 0, 24, 25, 5, 0, 0, 1, 25, 29, 1, 0, 0, 0,
-		26, 27, 5, 7, 0, 0, 27, 29, 5, 0, 0, 1, 28, 20, 1, 0, 0, 0, 28, 23, 1,
-		0, 0, 0, 28, 26, 1, 0, 0, 0, 29, 1, 1, 0, 0, 0, 30, 33, 3, 4, 2, 0, 31,
-		32, 7, 0, 0, 0, 32, 34, 3, 4, 2, 0, 33, 31, 1, 0, 0, 0, 34, 35, 1, 0, 0,
-		0, 35, 33, 1, 0, 0, 0, 35, 36, 1, 0, 0, 0, 36, 42, 1, 0, 0, 0, 37, 38,
-		5, 20, 0, 0, 38, 39, 3, 2, 1, 0, 39, 40, 5, 21, 0, 0, 40, 42, 1, 0, 0,
-		0, 41, 30, 1, 0, 0, 0, 41, 37, 1, 0, 0, 0, 42, 3, 1, 0, 0, 0, 43, 44, 3,
-		6, 3, 0, 44, 45, 3, 8, 4, 0, 45, 46, 3, 10, 5, 0, 46, 70, 1, 0, 0, 0, 47,
-		48, 3, 6, 3, 0, 48, 49, 5, 3, 0, 0, 49, 50, 5, 6, 0, 0, 50, 70, 1, 0, 0,
-		0, 51, 52, 3, 6, 3, 0, 52, 53, 5, 3, 0, 0, 53, 54, 5, 4, 0, 0, 54, 55,
-		5, 6, 0, 0, 55, 70, 1, 0, 0, 0, 56, 57, 3, 6, 3, 0, 57, 58, 5, 5, 0, 0,
-		58, 59, 5, 20, 0, 0, 59, 60, 3, 12, 6, 0, 60, 61, 5, 21, 0, 0, 61, 70,
-		1, 0, 0, 0, 62, 63, 3, 6, 3, 0, 63, 64, 5, 4, 0, 0, 64, 65, 5, 5, 0, 0,
-		65, 66, 5, 20, 0, 0, 66, 67, 3, 12, 6, 0, 67, 68, 5, 21, 0, 0, 68, 70,
-		1, 0, 0, 0, 69, 43, 1, 0, 0, 0, 69, 47, 1, 0, 0, 0, 69, 51, 1, 0, 0, 0,
-		69, 56, 1, 0, 0, 0, 69, 62, 1, 0, 0, 0, 70, 5, 1, 0, 0, 0, 71, 76, 5, 27,
-		0, 0, 72, 73, 5, 22, 0, 0, 73, 75, 5, 27, 0, 0, 74, 72, 1, 0, 0, 0, 75,
-		78, 1, 0, 0, 0, 76, 74, 1, 0, 0, 0, 76, 77, 1, 0, 0, 0, 77, 7, 1, 0, 0,
-		0, 78, 76, 1, 0, 0, 0, 79, 80, 7, 1, 0, 0, 80, 9, 1, 0, 0, 0, 81, 86, 3,
-		14, 7, 0, 82, 86, 3, 16, 8, 0, 83, 86, 3, 18, 9, 0, 84, 86, 5, 6, 0, 0,
-		85, 81, 1, 0, 0, 0, 85, 82, 1, 0, 0, 0, 85, 83, 1, 0, 0, 0, 85, 84, 1,
-		0, 0, 0, 86, 11, 1, 0, 0, 0, 87, 92, 3, 10, 5, 0, 88, 89, 5, 23, 0, 0,
-		89, 91, 3, 10, 5, 0, 90, 88, 1, 0, 0, 0, 91, 94, 1, 0, 0, 0, 92, 90, 1,
-		0, 0, 0, 92, 93, 1, 0, 0, 0, 93, 13, 1, 0, 0, 0, 94, 92, 1, 0, 0, 0, 95,
-		96, 5, 24, 0, 0, 96, 15, 1, 0, 0, 0, 97, 98, 5, 25, 0, 0, 98, 17, 1, 0,
-		0, 0, 99, 100, 7, 2, 0, 0, 100, 19, 1, 0, 0, 0, 7, 28, 35, 41, 69, 76,
-		85, 92,
+		4, 1, 28, 113, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
+		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 7,
+		10, 2, 11, 7, 11, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 3, 0, 30, 8, 0, 1, 1, 1,
+		1, 1, 1, 5, 1, 35, 8, 1, 10, 1, 12, 1, 38, 9, 1, 1, 2, 1, 2, 1, 2, 5, 2,
+		43, 8, 2, 10, 2, 12, 2, 46, 9, 2, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 3, 3, 53,
+		8, 3, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4,
+		1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4,
+		1, 4, 1, 4, 1, 4, 3, 4, 81, 8, 4, 1, 5, 1, 5, 1, 5, 5, 5, 86, 8, 5, 10,
+		5, 12, 5, 89, 9, 5, 1, 6, 1, 6, 1, 7, 1, 7, 1, 7, 1, 7, 3, 7, 97, 8, 7,
+		1, 8, 1, 8, 1, 8, 5, 8, 102, 8, 8, 10, 8, 12, 8, 105, 9, 8, 1, 9, 1, 9,
+		1, 10, 1, 10, 1, 11, 1, 11, 1, 11, 0, 0, 12, 0, 2, 4, 6, 8, 10, 12, 14,
+		16, 18, 20, 22, 0, 2, 1, 0, 9, 19, 1, 0, 7, 8, 113, 0, 29, 1, 0, 0, 0,
+		2, 31, 1, 0, 0, 0, 4, 39, 1, 0, 0, 0, 6, 52, 1, 0, 0, 0, 8, 80, 1, 0, 0,
+		0, 10, 82, 1, 0, 0, 0, 12, 90, 1, 0, 0, 0, 14, 96, 1, 0, 0, 0, 16, 98,
+		1, 0, 0, 0, 18, 106, 1, 0, 0, 0, 20, 108, 1, 0, 0, 0, 22, 110, 1, 0, 0,
+		0, 24, 25, 3, 2, 1, 0, 25, 26, 5, 0, 0, 1, 26, 30, 1, 0, 0, 0, 27, 28,
+		5, 7, 0, 0, 28, 30, 5, 0, 0, 1, 29, 24, 1, 0, 0, 0, 29, 27, 1, 0, 0, 0,
+		30, 1, 1, 0, 0, 0, 31, 36, 3, 4, 2, 0, 32, 33, 5, 2, 0, 0, 33, 35, 3, 4,
+		2, 0, 34, 32, 1, 0, 0, 0, 35, 38, 1, 0, 0, 0, 36, 34, 1, 0, 0, 0, 36, 37,
+		1, 0, 0, 0, 37, 3, 1, 0, 0, 0, 38, 36, 1, 0, 0, 0, 39, 44, 3, 6, 3, 0,
+		40, 41, 5, 1, 0, 0, 41, 43, 3, 6, 3, 0, 42, 40, 1, 0, 0, 0, 43, 46, 1,
+		0, 0, 0, 44, 42, 1, 0, 0, 0, 44, 45, 1, 0, 0, 0, 45, 5, 1, 0, 0, 0, 46,
+		44, 1, 0, 0, 0, 47, 53, 3, 8, 4, 0, 48, 49, 5, 20, 0, 0, 49, 50, 3, 2,
+		1, 0, 50, 51, 5, 21, 0, 0, 51, 53, 1, 0, 0, 0, 52, 47, 1, 0, 0, 0, 52,
+		48, 1, 0, 0, 0, 53, 7, 1, 0, 0, 0, 54, 55, 3, 10, 5, 0, 55, 56, 3, 12,
+		6, 0, 56, 57, 3, 14, 7, 0, 57, 81, 1, 0, 0, 0, 58, 59, 3, 10, 5, 0, 59,
+		60, 5, 3, 0, 0, 60, 61, 5, 6, 0, 0, 61, 81, 1, 0, 0, 0, 62, 63, 3, 10,
+		5, 0, 63, 64, 5, 3, 0, 0, 64, 65, 5, 4, 0, 0, 65, 66, 5, 6, 0, 0, 66, 81,
+		1, 0, 0, 0, 67, 68, 3, 10, 5, 0, 68, 69, 5, 5, 0, 0, 69, 70, 5, 20, 0,
+		0, 70, 71, 3, 16, 8, 0, 71, 72, 5, 21, 0, 0, 72, 81, 1, 0, 0, 0, 73, 74,
+		3, 10, 5, 0, 74, 75, 5, 4, 0, 0, 75, 76, 5, 5, 0, 0, 76, 77, 5, 20, 0,
+		0, 77, 78, 3, 16, 8, 0, 78, 79, 5, 21, 0, 0, 79, 81, 1, 0, 0, 0, 80, 54,
+		1, 0, 0, 0, 80, 58, 1, 0, 0, 0, 80, 62, 1, 0, 0, 0, 80, 67, 1, 0, 0, 0,
+		80, 73, 1, 0, 0, 0, 81, 9, 1, 0, 0, 0, 82, 87, 5, 27, 0, 0, 83, 84, 5,
+		22, 0, 0, 84, 86, 5, 27, 0, 0, 85, 83, 1, 0, 0, 0, 86, 89, 1, 0, 0, 0,
+		87, 85, 1, 0, 0, 0, 87, 88, 1, 0, 0, 0, 88, 11, 1, 0, 0, 0, 89, 87, 1,
+		0, 0, 0, 90, 91, 7, 0, 0, 0, 91, 13, 1, 0, 0, 0, 92, 97, 3, 18, 9, 0, 93,
+		97, 3, 20, 10, 0, 94, 97, 3, 22, 11, 0, 95, 97, 5, 6, 0, 0, 96, 92, 1,
+		0, 0, 0, 96, 93, 1, 0, 0, 0, 96, 94, 1, 0, 0, 0, 96, 95, 1, 0, 0, 0, 97,
+		15, 1, 0, 0, 0, 98, 103, 3, 14, 7, 0, 99, 100, 5, 23, 0, 0, 100, 102, 3,
+		14, 7, 0, 101, 99, 1, 0, 0, 0, 102, 105, 1, 0, 0, 0, 103, 101, 1, 0, 0,
+		0, 103, 104, 1, 0, 0, 0, 104, 17, 1, 0, 0, 0, 105, 103, 1, 0, 0, 0, 106,
+		107, 5, 24, 0, 0, 107, 19, 1, 0, 0, 0, 108, 109, 5, 25, 0, 0, 109, 21,
+		1, 0, 0, 0, 110, 111, 7, 1, 0, 0, 111, 23, 1, 0, 0, 0, 8, 29, 36, 44, 52,
+		80, 87, 96, 103,
 	}
 	deserializer := antlr.NewATNDeserializer(nil)
 	staticData.atn = deserializer.Deserialize(staticData.serializedATN)
@@ -159,15 +164,17 @@ const (
 // QueryParser rules.
 const (
 	QueryParserRULE_predicate          = 0
-	QueryParserRULE_compoundPredicate  = 1
-	QueryParserRULE_atomicPredicate    = 2
-	QueryParserRULE_fieldPath          = 3
-	QueryParserRULE_comparisonOperator = 4
-	QueryParserRULE_value              = 5
-	QueryParserRULE_valueList          = 6
-	QueryParserRULE_stringValue        = 7
-	QueryParserRULE_numericValue       = 8
-	QueryParserRULE_booleanValue       = 9
+	QueryParserRULE_orPredicate        = 1
+	QueryParserRULE_andPredicate       = 2
+	QueryParserRULE_primaryPredicate   = 3
+	QueryParserRULE_atomicPredicate    = 4
+	QueryParserRULE_fieldPath          = 5
+	QueryParserRULE_comparisonOperator = 6
+	QueryParserRULE_value              = 7
+	QueryParserRULE_valueList          = 8
+	QueryParserRULE_stringValue        = 9
+	QueryParserRULE_numericValue       = 10
+	QueryParserRULE_booleanValue       = 11
 )
 
 // IPredicateContext is an interface to support dynamic dispatch.
@@ -178,9 +185,8 @@ type IPredicateContext interface {
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	CompoundPredicate() ICompoundPredicateContext
+	OrPredicate() IOrPredicateContext
 	EOF() antlr.TerminalNode
-	AtomicPredicate() IAtomicPredicateContext
 	TRUE_KEYWORD() antlr.TerminalNode
 
 	// IsPredicateContext differentiates from other interfaces.
@@ -219,10 +225,10 @@ func NewPredicateContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 
 func (s *PredicateContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *PredicateContext) CompoundPredicate() ICompoundPredicateContext {
+func (s *PredicateContext) OrPredicate() IOrPredicateContext {
 	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundPredicateContext); ok {
+		if _, ok := ctx.(IOrPredicateContext); ok {
 			t = ctx.(antlr.RuleContext)
 			break
 		}
@@ -232,27 +238,11 @@ func (s *PredicateContext) CompoundPredicate() ICompoundPredicateContext {
 		return nil
 	}
 
-	return t.(ICompoundPredicateContext)
+	return t.(IOrPredicateContext)
 }
 
 func (s *PredicateContext) EOF() antlr.TerminalNode {
 	return s.GetToken(QueryParserEOF, 0)
-}
-
-func (s *PredicateContext) AtomicPredicate() IAtomicPredicateContext {
-	var t antlr.RuleContext
-	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAtomicPredicateContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
-		}
-	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAtomicPredicateContext)
 }
 
 func (s *PredicateContext) TRUE_KEYWORD() antlr.TerminalNode {
@@ -292,21 +282,21 @@ func (s *PredicateContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
 func (p *QueryParser) Predicate() (localctx IPredicateContext) {
 	localctx = NewPredicateContext(p, p.GetParserRuleContext(), p.GetState())
 	p.EnterRule(localctx, 0, QueryParserRULE_predicate)
-	p.SetState(28)
+	p.SetState(29)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 0, p.GetParserRuleContext()) {
-	case 1:
+	switch p.GetTokenStream().LA(1) {
+	case QueryParserLPAREN, QueryParserIDENTIFIER:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(20)
-			p.CompoundPredicate()
+			p.SetState(24)
+			p.OrPredicate()
 		}
 		{
-			p.SetState(21)
+			p.SetState(25)
 			p.Match(QueryParserEOF)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -314,25 +304,10 @@ func (p *QueryParser) Predicate() (localctx IPredicateContext) {
 			}
 		}
 
-	case 2:
+	case QueryParserTRUE_KEYWORD:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(23)
-			p.AtomicPredicate()
-		}
-		{
-			p.SetState(24)
-			p.Match(QueryParserEOF)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 3:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(26)
+			p.SetState(27)
 			p.Match(QueryParserTRUE_KEYWORD)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -340,7 +315,7 @@ func (p *QueryParser) Predicate() (localctx IPredicateContext) {
 			}
 		}
 		{
-			p.SetState(27)
+			p.SetState(28)
 			p.Match(QueryParserEOF)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -348,7 +323,8 @@ func (p *QueryParser) Predicate() (localctx IPredicateContext) {
 			}
 		}
 
-	case antlr.ATNInvalidAltNumber:
+	default:
+		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 		goto errorExit
 	}
 
@@ -365,74 +341,69 @@ errorExit:
 	goto errorExit // Trick to prevent compiler error if the label is not used
 }
 
-// ICompoundPredicateContext is an interface to support dynamic dispatch.
-type ICompoundPredicateContext interface {
+// IOrPredicateContext is an interface to support dynamic dispatch.
+type IOrPredicateContext interface {
 	antlr.ParserRuleContext
 
 	// GetParser returns the parser.
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	AllAtomicPredicate() []IAtomicPredicateContext
-	AtomicPredicate(i int) IAtomicPredicateContext
-	AllAND() []antlr.TerminalNode
-	AND(i int) antlr.TerminalNode
+	AllAndPredicate() []IAndPredicateContext
+	AndPredicate(i int) IAndPredicateContext
 	AllOR() []antlr.TerminalNode
 	OR(i int) antlr.TerminalNode
-	LPAREN() antlr.TerminalNode
-	CompoundPredicate() ICompoundPredicateContext
-	RPAREN() antlr.TerminalNode
 
-	// IsCompoundPredicateContext differentiates from other interfaces.
-	IsCompoundPredicateContext()
+	// IsOrPredicateContext differentiates from other interfaces.
+	IsOrPredicateContext()
 }
 
-type CompoundPredicateContext struct {
+type OrPredicateContext struct {
 	antlr.BaseParserRuleContext
 	parser antlr.Parser
 }
 
-func NewEmptyCompoundPredicateContext() *CompoundPredicateContext {
-	var p = new(CompoundPredicateContext)
+func NewEmptyOrPredicateContext() *OrPredicateContext {
+	var p = new(OrPredicateContext)
 	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = QueryParserRULE_compoundPredicate
+	p.RuleIndex = QueryParserRULE_orPredicate
 	return p
 }
 
-func InitEmptyCompoundPredicateContext(p *CompoundPredicateContext) {
+func InitEmptyOrPredicateContext(p *OrPredicateContext) {
 	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = QueryParserRULE_compoundPredicate
+	p.RuleIndex = QueryParserRULE_orPredicate
 }
 
-func (*CompoundPredicateContext) IsCompoundPredicateContext() {}
+func (*OrPredicateContext) IsOrPredicateContext() {}
 
-func NewCompoundPredicateContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *CompoundPredicateContext {
-	var p = new(CompoundPredicateContext)
+func NewOrPredicateContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *OrPredicateContext {
+	var p = new(OrPredicateContext)
 
 	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
 
 	p.parser = parser
-	p.RuleIndex = QueryParserRULE_compoundPredicate
+	p.RuleIndex = QueryParserRULE_orPredicate
 
 	return p
 }
 
-func (s *CompoundPredicateContext) GetParser() antlr.Parser { return s.parser }
+func (s *OrPredicateContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *CompoundPredicateContext) AllAtomicPredicate() []IAtomicPredicateContext {
+func (s *OrPredicateContext) AllAndPredicate() []IAndPredicateContext {
 	children := s.GetChildren()
 	len := 0
 	for _, ctx := range children {
-		if _, ok := ctx.(IAtomicPredicateContext); ok {
+		if _, ok := ctx.(IAndPredicateContext); ok {
 			len++
 		}
 	}
 
-	tst := make([]IAtomicPredicateContext, len)
+	tst := make([]IAndPredicateContext, len)
 	i := 0
 	for _, ctx := range children {
-		if t, ok := ctx.(IAtomicPredicateContext); ok {
-			tst[i] = t.(IAtomicPredicateContext)
+		if t, ok := ctx.(IAndPredicateContext); ok {
+			tst[i] = t.(IAndPredicateContext)
 			i++
 		}
 	}
@@ -440,11 +411,11 @@ func (s *CompoundPredicateContext) AllAtomicPredicate() []IAtomicPredicateContex
 	return tst
 }
 
-func (s *CompoundPredicateContext) AtomicPredicate(i int) IAtomicPredicateContext {
+func (s *OrPredicateContext) AndPredicate(i int) IAndPredicateContext {
 	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAtomicPredicateContext); ok {
+		if _, ok := ctx.(IAndPredicateContext); ok {
 			if j == i {
 				t = ctx.(antlr.RuleContext)
 				break
@@ -457,33 +428,332 @@ func (s *CompoundPredicateContext) AtomicPredicate(i int) IAtomicPredicateContex
 		return nil
 	}
 
-	return t.(IAtomicPredicateContext)
+	return t.(IAndPredicateContext)
 }
 
-func (s *CompoundPredicateContext) AllAND() []antlr.TerminalNode {
-	return s.GetTokens(QueryParserAND)
-}
-
-func (s *CompoundPredicateContext) AND(i int) antlr.TerminalNode {
-	return s.GetToken(QueryParserAND, i)
-}
-
-func (s *CompoundPredicateContext) AllOR() []antlr.TerminalNode {
+func (s *OrPredicateContext) AllOR() []antlr.TerminalNode {
 	return s.GetTokens(QueryParserOR)
 }
 
-func (s *CompoundPredicateContext) OR(i int) antlr.TerminalNode {
+func (s *OrPredicateContext) OR(i int) antlr.TerminalNode {
 	return s.GetToken(QueryParserOR, i)
 }
 
-func (s *CompoundPredicateContext) LPAREN() antlr.TerminalNode {
-	return s.GetToken(QueryParserLPAREN, 0)
+func (s *OrPredicateContext) GetRuleContext() antlr.RuleContext {
+	return s
 }
 
-func (s *CompoundPredicateContext) CompoundPredicate() ICompoundPredicateContext {
+func (s *OrPredicateContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+	return antlr.TreesStringTree(s, ruleNames, recog)
+}
+
+func (s *OrPredicateContext) EnterRule(listener antlr.ParseTreeListener) {
+	if listenerT, ok := listener.(QueryListener); ok {
+		listenerT.EnterOrPredicate(s)
+	}
+}
+
+func (s *OrPredicateContext) ExitRule(listener antlr.ParseTreeListener) {
+	if listenerT, ok := listener.(QueryListener); ok {
+		listenerT.ExitOrPredicate(s)
+	}
+}
+
+func (s *OrPredicateContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
+	switch t := visitor.(type) {
+	case QueryVisitor:
+		return t.VisitOrPredicate(s)
+
+	default:
+		return t.VisitChildren(s)
+	}
+}
+
+func (p *QueryParser) OrPredicate() (localctx IOrPredicateContext) {
+	localctx = NewOrPredicateContext(p, p.GetParserRuleContext(), p.GetState())
+	p.EnterRule(localctx, 2, QueryParserRULE_orPredicate)
+	var _la int
+
+	p.EnterOuterAlt(localctx, 1)
+	{
+		p.SetState(31)
+		p.AndPredicate()
+	}
+	p.SetState(36)
+	p.GetErrorHandler().Sync(p)
+	if p.HasError() {
+		goto errorExit
+	}
+	_la = p.GetTokenStream().LA(1)
+
+	for _la == QueryParserOR {
+		{
+			p.SetState(32)
+			p.Match(QueryParserOR)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(33)
+			p.AndPredicate()
+		}
+
+		p.SetState(38)
+		p.GetErrorHandler().Sync(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		_la = p.GetTokenStream().LA(1)
+	}
+
+errorExit:
+	if p.HasError() {
+		v := p.GetError()
+		localctx.SetException(v)
+		p.GetErrorHandler().ReportError(p, v)
+		p.GetErrorHandler().Recover(p, v)
+		p.SetError(nil)
+	}
+	p.ExitRule()
+	return localctx
+	goto errorExit // Trick to prevent compiler error if the label is not used
+}
+
+// IAndPredicateContext is an interface to support dynamic dispatch.
+type IAndPredicateContext interface {
+	antlr.ParserRuleContext
+
+	// GetParser returns the parser.
+	GetParser() antlr.Parser
+
+	// Getter signatures
+	AllPrimaryPredicate() []IPrimaryPredicateContext
+	PrimaryPredicate(i int) IPrimaryPredicateContext
+	AllAND() []antlr.TerminalNode
+	AND(i int) antlr.TerminalNode
+
+	// IsAndPredicateContext differentiates from other interfaces.
+	IsAndPredicateContext()
+}
+
+type AndPredicateContext struct {
+	antlr.BaseParserRuleContext
+	parser antlr.Parser
+}
+
+func NewEmptyAndPredicateContext() *AndPredicateContext {
+	var p = new(AndPredicateContext)
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = QueryParserRULE_andPredicate
+	return p
+}
+
+func InitEmptyAndPredicateContext(p *AndPredicateContext) {
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = QueryParserRULE_andPredicate
+}
+
+func (*AndPredicateContext) IsAndPredicateContext() {}
+
+func NewAndPredicateContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *AndPredicateContext {
+	var p = new(AndPredicateContext)
+
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
+
+	p.parser = parser
+	p.RuleIndex = QueryParserRULE_andPredicate
+
+	return p
+}
+
+func (s *AndPredicateContext) GetParser() antlr.Parser { return s.parser }
+
+func (s *AndPredicateContext) AllPrimaryPredicate() []IPrimaryPredicateContext {
+	children := s.GetChildren()
+	len := 0
+	for _, ctx := range children {
+		if _, ok := ctx.(IPrimaryPredicateContext); ok {
+			len++
+		}
+	}
+
+	tst := make([]IPrimaryPredicateContext, len)
+	i := 0
+	for _, ctx := range children {
+		if t, ok := ctx.(IPrimaryPredicateContext); ok {
+			tst[i] = t.(IPrimaryPredicateContext)
+			i++
+		}
+	}
+
+	return tst
+}
+
+func (s *AndPredicateContext) PrimaryPredicate(i int) IPrimaryPredicateContext {
+	var t antlr.RuleContext
+	j := 0
+	for _, ctx := range s.GetChildren() {
+		if _, ok := ctx.(IPrimaryPredicateContext); ok {
+			if j == i {
+				t = ctx.(antlr.RuleContext)
+				break
+			}
+			j++
+		}
+	}
+
+	if t == nil {
+		return nil
+	}
+
+	return t.(IPrimaryPredicateContext)
+}
+
+func (s *AndPredicateContext) AllAND() []antlr.TerminalNode {
+	return s.GetTokens(QueryParserAND)
+}
+
+func (s *AndPredicateContext) AND(i int) antlr.TerminalNode {
+	return s.GetToken(QueryParserAND, i)
+}
+
+func (s *AndPredicateContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *AndPredicateContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+	return antlr.TreesStringTree(s, ruleNames, recog)
+}
+
+func (s *AndPredicateContext) EnterRule(listener antlr.ParseTreeListener) {
+	if listenerT, ok := listener.(QueryListener); ok {
+		listenerT.EnterAndPredicate(s)
+	}
+}
+
+func (s *AndPredicateContext) ExitRule(listener antlr.ParseTreeListener) {
+	if listenerT, ok := listener.(QueryListener); ok {
+		listenerT.ExitAndPredicate(s)
+	}
+}
+
+func (s *AndPredicateContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
+	switch t := visitor.(type) {
+	case QueryVisitor:
+		return t.VisitAndPredicate(s)
+
+	default:
+		return t.VisitChildren(s)
+	}
+}
+
+func (p *QueryParser) AndPredicate() (localctx IAndPredicateContext) {
+	localctx = NewAndPredicateContext(p, p.GetParserRuleContext(), p.GetState())
+	p.EnterRule(localctx, 4, QueryParserRULE_andPredicate)
+	var _la int
+
+	p.EnterOuterAlt(localctx, 1)
+	{
+		p.SetState(39)
+		p.PrimaryPredicate()
+	}
+	p.SetState(44)
+	p.GetErrorHandler().Sync(p)
+	if p.HasError() {
+		goto errorExit
+	}
+	_la = p.GetTokenStream().LA(1)
+
+	for _la == QueryParserAND {
+		{
+			p.SetState(40)
+			p.Match(QueryParserAND)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(41)
+			p.PrimaryPredicate()
+		}
+
+		p.SetState(46)
+		p.GetErrorHandler().Sync(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		_la = p.GetTokenStream().LA(1)
+	}
+
+errorExit:
+	if p.HasError() {
+		v := p.GetError()
+		localctx.SetException(v)
+		p.GetErrorHandler().ReportError(p, v)
+		p.GetErrorHandler().Recover(p, v)
+		p.SetError(nil)
+	}
+	p.ExitRule()
+	return localctx
+	goto errorExit // Trick to prevent compiler error if the label is not used
+}
+
+// IPrimaryPredicateContext is an interface to support dynamic dispatch.
+type IPrimaryPredicateContext interface {
+	antlr.ParserRuleContext
+
+	// GetParser returns the parser.
+	GetParser() antlr.Parser
+
+	// Getter signatures
+	AtomicPredicate() IAtomicPredicateContext
+	LPAREN() antlr.TerminalNode
+	OrPredicate() IOrPredicateContext
+	RPAREN() antlr.TerminalNode
+
+	// IsPrimaryPredicateContext differentiates from other interfaces.
+	IsPrimaryPredicateContext()
+}
+
+type PrimaryPredicateContext struct {
+	antlr.BaseParserRuleContext
+	parser antlr.Parser
+}
+
+func NewEmptyPrimaryPredicateContext() *PrimaryPredicateContext {
+	var p = new(PrimaryPredicateContext)
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = QueryParserRULE_primaryPredicate
+	return p
+}
+
+func InitEmptyPrimaryPredicateContext(p *PrimaryPredicateContext) {
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = QueryParserRULE_primaryPredicate
+}
+
+func (*PrimaryPredicateContext) IsPrimaryPredicateContext() {}
+
+func NewPrimaryPredicateContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *PrimaryPredicateContext {
+	var p = new(PrimaryPredicateContext)
+
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
+
+	p.parser = parser
+	p.RuleIndex = QueryParserRULE_primaryPredicate
+
+	return p
+}
+
+func (s *PrimaryPredicateContext) GetParser() antlr.Parser { return s.parser }
+
+func (s *PrimaryPredicateContext) AtomicPredicate() IAtomicPredicateContext {
 	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ICompoundPredicateContext); ok {
+		if _, ok := ctx.(IAtomicPredicateContext); ok {
 			t = ctx.(antlr.RuleContext)
 			break
 		}
@@ -493,49 +763,67 @@ func (s *CompoundPredicateContext) CompoundPredicate() ICompoundPredicateContext
 		return nil
 	}
 
-	return t.(ICompoundPredicateContext)
+	return t.(IAtomicPredicateContext)
 }
 
-func (s *CompoundPredicateContext) RPAREN() antlr.TerminalNode {
+func (s *PrimaryPredicateContext) LPAREN() antlr.TerminalNode {
+	return s.GetToken(QueryParserLPAREN, 0)
+}
+
+func (s *PrimaryPredicateContext) OrPredicate() IOrPredicateContext {
+	var t antlr.RuleContext
+	for _, ctx := range s.GetChildren() {
+		if _, ok := ctx.(IOrPredicateContext); ok {
+			t = ctx.(antlr.RuleContext)
+			break
+		}
+	}
+
+	if t == nil {
+		return nil
+	}
+
+	return t.(IOrPredicateContext)
+}
+
+func (s *PrimaryPredicateContext) RPAREN() antlr.TerminalNode {
 	return s.GetToken(QueryParserRPAREN, 0)
 }
 
-func (s *CompoundPredicateContext) GetRuleContext() antlr.RuleContext {
+func (s *PrimaryPredicateContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
 
-func (s *CompoundPredicateContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+func (s *PrimaryPredicateContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
 	return antlr.TreesStringTree(s, ruleNames, recog)
 }
 
-func (s *CompoundPredicateContext) EnterRule(listener antlr.ParseTreeListener) {
+func (s *PrimaryPredicateContext) EnterRule(listener antlr.ParseTreeListener) {
 	if listenerT, ok := listener.(QueryListener); ok {
-		listenerT.EnterCompoundPredicate(s)
+		listenerT.EnterPrimaryPredicate(s)
 	}
 }
 
-func (s *CompoundPredicateContext) ExitRule(listener antlr.ParseTreeListener) {
+func (s *PrimaryPredicateContext) ExitRule(listener antlr.ParseTreeListener) {
 	if listenerT, ok := listener.(QueryListener); ok {
-		listenerT.ExitCompoundPredicate(s)
+		listenerT.ExitPrimaryPredicate(s)
 	}
 }
 
-func (s *CompoundPredicateContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
+func (s *PrimaryPredicateContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
 	switch t := visitor.(type) {
 	case QueryVisitor:
-		return t.VisitCompoundPredicate(s)
+		return t.VisitPrimaryPredicate(s)
 
 	default:
 		return t.VisitChildren(s)
 	}
 }
 
-func (p *QueryParser) CompoundPredicate() (localctx ICompoundPredicateContext) {
-	localctx = NewCompoundPredicateContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 2, QueryParserRULE_compoundPredicate)
-	var _la int
-
-	p.SetState(41)
+func (p *QueryParser) PrimaryPredicate() (localctx IPrimaryPredicateContext) {
+	localctx = NewPrimaryPredicateContext(p, p.GetParserRuleContext(), p.GetState())
+	p.EnterRule(localctx, 6, QueryParserRULE_primaryPredicate)
+	p.SetState(52)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -545,45 +833,14 @@ func (p *QueryParser) CompoundPredicate() (localctx ICompoundPredicateContext) {
 	case QueryParserIDENTIFIER:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(30)
+			p.SetState(47)
 			p.AtomicPredicate()
-		}
-		p.SetState(33)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		for ok := true; ok; ok = _la == QueryParserAND || _la == QueryParserOR {
-			{
-				p.SetState(31)
-				_la = p.GetTokenStream().LA(1)
-
-				if !(_la == QueryParserAND || _la == QueryParserOR) {
-					p.GetErrorHandler().RecoverInline(p)
-				} else {
-					p.GetErrorHandler().ReportMatch(p)
-					p.Consume()
-				}
-			}
-			{
-				p.SetState(32)
-				p.AtomicPredicate()
-			}
-
-			p.SetState(35)
-			p.GetErrorHandler().Sync(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_la = p.GetTokenStream().LA(1)
 		}
 
 	case QueryParserLPAREN:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(37)
+			p.SetState(48)
 			p.Match(QueryParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -591,11 +848,11 @@ func (p *QueryParser) CompoundPredicate() (localctx ICompoundPredicateContext) {
 			}
 		}
 		{
-			p.SetState(38)
-			p.CompoundPredicate()
+			p.SetState(49)
+			p.OrPredicate()
 		}
 		{
-			p.SetState(39)
+			p.SetState(50)
 			p.Match(QueryParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -796,37 +1053,37 @@ func (s *AtomicPredicateContext) Accept(visitor antlr.ParseTreeVisitor) interfac
 
 func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 	localctx = NewAtomicPredicateContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 4, QueryParserRULE_atomicPredicate)
-	p.SetState(69)
+	p.EnterRule(localctx, 8, QueryParserRULE_atomicPredicate)
+	p.SetState(80)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 3, p.GetParserRuleContext()) {
+	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 4, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(43)
+			p.SetState(54)
 			p.FieldPath()
 		}
 		{
-			p.SetState(44)
+			p.SetState(55)
 			p.ComparisonOperator()
 		}
 		{
-			p.SetState(45)
+			p.SetState(56)
 			p.Value()
 		}
 
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(47)
+			p.SetState(58)
 			p.FieldPath()
 		}
 		{
-			p.SetState(48)
+			p.SetState(59)
 			p.Match(QueryParserIS)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -834,7 +1091,7 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(49)
+			p.SetState(60)
 			p.Match(QueryParserNULL_KEYWORD)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -845,11 +1102,11 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(51)
+			p.SetState(62)
 			p.FieldPath()
 		}
 		{
-			p.SetState(52)
+			p.SetState(63)
 			p.Match(QueryParserIS)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -857,7 +1114,7 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(53)
+			p.SetState(64)
 			p.Match(QueryParserNOT)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -865,7 +1122,7 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(54)
+			p.SetState(65)
 			p.Match(QueryParserNULL_KEYWORD)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -876,11 +1133,11 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 	case 4:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(56)
+			p.SetState(67)
 			p.FieldPath()
 		}
 		{
-			p.SetState(57)
+			p.SetState(68)
 			p.Match(QueryParserIN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -888,7 +1145,7 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(58)
+			p.SetState(69)
 			p.Match(QueryParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -896,11 +1153,11 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(59)
+			p.SetState(70)
 			p.ValueList()
 		}
 		{
-			p.SetState(60)
+			p.SetState(71)
 			p.Match(QueryParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -911,11 +1168,11 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 	case 5:
 		p.EnterOuterAlt(localctx, 5)
 		{
-			p.SetState(62)
+			p.SetState(73)
 			p.FieldPath()
 		}
 		{
-			p.SetState(63)
+			p.SetState(74)
 			p.Match(QueryParserNOT)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -923,7 +1180,7 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(64)
+			p.SetState(75)
 			p.Match(QueryParserIN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -931,7 +1188,7 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(65)
+			p.SetState(76)
 			p.Match(QueryParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -939,11 +1196,11 @@ func (p *QueryParser) AtomicPredicate() (localctx IAtomicPredicateContext) {
 			}
 		}
 		{
-			p.SetState(66)
+			p.SetState(77)
 			p.ValueList()
 		}
 		{
-			p.SetState(67)
+			p.SetState(78)
 			p.Match(QueryParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1065,19 +1322,19 @@ func (s *FieldPathContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
 
 func (p *QueryParser) FieldPath() (localctx IFieldPathContext) {
 	localctx = NewFieldPathContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 6, QueryParserRULE_fieldPath)
+	p.EnterRule(localctx, 10, QueryParserRULE_fieldPath)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(71)
+		p.SetState(82)
 		p.Match(QueryParserIDENTIFIER)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(76)
+	p.SetState(87)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1086,7 +1343,7 @@ func (p *QueryParser) FieldPath() (localctx IFieldPathContext) {
 
 	for _la == QueryParserDOT {
 		{
-			p.SetState(72)
+			p.SetState(83)
 			p.Match(QueryParserDOT)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1094,7 +1351,7 @@ func (p *QueryParser) FieldPath() (localctx IFieldPathContext) {
 			}
 		}
 		{
-			p.SetState(73)
+			p.SetState(84)
 			p.Match(QueryParserIDENTIFIER)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1102,7 +1359,7 @@ func (p *QueryParser) FieldPath() (localctx IFieldPathContext) {
 			}
 		}
 
-		p.SetState(78)
+		p.SetState(89)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -1255,12 +1512,12 @@ func (s *ComparisonOperatorContext) Accept(visitor antlr.ParseTreeVisitor) inter
 
 func (p *QueryParser) ComparisonOperator() (localctx IComparisonOperatorContext) {
 	localctx = NewComparisonOperatorContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 8, QueryParserRULE_comparisonOperator)
+	p.EnterRule(localctx, 12, QueryParserRULE_comparisonOperator)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(79)
+		p.SetState(90)
 		_la = p.GetTokenStream().LA(1)
 
 		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1048064) != 0) {
@@ -1417,8 +1674,8 @@ func (s *ValueContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
 
 func (p *QueryParser) Value() (localctx IValueContext) {
 	localctx = NewValueContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 10, QueryParserRULE_value)
-	p.SetState(85)
+	p.EnterRule(localctx, 14, QueryParserRULE_value)
+	p.SetState(96)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1428,28 +1685,28 @@ func (p *QueryParser) Value() (localctx IValueContext) {
 	case QueryParserSTRING:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(81)
+			p.SetState(92)
 			p.StringValue()
 		}
 
 	case QueryParserNUMBER:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(82)
+			p.SetState(93)
 			p.NumericValue()
 		}
 
 	case QueryParserTRUE_KEYWORD, QueryParserFALSE_KEYWORD:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(83)
+			p.SetState(94)
 			p.BooleanValue()
 		}
 
 	case QueryParserNULL_KEYWORD:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(84)
+			p.SetState(95)
 			p.Match(QueryParserNULL_KEYWORD)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1605,15 +1862,15 @@ func (s *ValueListContext) Accept(visitor antlr.ParseTreeVisitor) interface{} {
 
 func (p *QueryParser) ValueList() (localctx IValueListContext) {
 	localctx = NewValueListContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 12, QueryParserRULE_valueList)
+	p.EnterRule(localctx, 16, QueryParserRULE_valueList)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(87)
+		p.SetState(98)
 		p.Value()
 	}
-	p.SetState(92)
+	p.SetState(103)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -1622,7 +1879,7 @@ func (p *QueryParser) ValueList() (localctx IValueListContext) {
 
 	for _la == QueryParserCOMMA {
 		{
-			p.SetState(88)
+			p.SetState(99)
 			p.Match(QueryParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -1630,11 +1887,11 @@ func (p *QueryParser) ValueList() (localctx IValueListContext) {
 			}
 		}
 		{
-			p.SetState(89)
+			p.SetState(100)
 			p.Value()
 		}
 
-		p.SetState(94)
+		p.SetState(105)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -1737,10 +1994,10 @@ func (s *StringValueContext) Accept(visitor antlr.ParseTreeVisitor) interface{} 
 
 func (p *QueryParser) StringValue() (localctx IStringValueContext) {
 	localctx = NewStringValueContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 14, QueryParserRULE_stringValue)
+	p.EnterRule(localctx, 18, QueryParserRULE_stringValue)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(95)
+		p.SetState(106)
 		p.Match(QueryParserSTRING)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1843,10 +2100,10 @@ func (s *NumericValueContext) Accept(visitor antlr.ParseTreeVisitor) interface{}
 
 func (p *QueryParser) NumericValue() (localctx INumericValueContext) {
 	localctx = NewNumericValueContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 16, QueryParserRULE_numericValue)
+	p.EnterRule(localctx, 20, QueryParserRULE_numericValue)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(97)
+		p.SetState(108)
 		p.Match(QueryParserNUMBER)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1954,12 +2211,12 @@ func (s *BooleanValueContext) Accept(visitor antlr.ParseTreeVisitor) interface{}
 
 func (p *QueryParser) BooleanValue() (localctx IBooleanValueContext) {
 	localctx = NewBooleanValueContext(p, p.GetParserRuleContext(), p.GetState())
-	p.EnterRule(localctx, 18, QueryParserRULE_booleanValue)
+	p.EnterRule(localctx, 22, QueryParserRULE_booleanValue)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(99)
+		p.SetState(110)
 		_la = p.GetTokenStream().LA(1)
 
 		if !(_la == QueryParserTRUE_KEYWORD || _la == QueryParserFALSE_KEYWORD) {
