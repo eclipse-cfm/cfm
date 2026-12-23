@@ -124,8 +124,9 @@ func orchestrationEntryToRecord(orchestrationEntry *api.OrchestrationEntry) (*sq
 	record.Values["version"] = orchestrationEntry.Version
 	record.Values["correlation_id"] = orchestrationEntry.CorrelationID
 	record.Values["state"] = orchestrationEntry.State
-	record.Values["state_timestamp"] = orchestrationEntry.StateTimestamp
-	record.Values["created_timestamp"] = orchestrationEntry.CreatedTimestamp
+	// The columns have no time zone: Postgres drops the offset of a timestamp, and the driver reads the value back as UTC
+	record.Values["state_timestamp"] = orchestrationEntry.StateTimestamp.UTC()
+	record.Values["created_timestamp"] = orchestrationEntry.CreatedTimestamp.UTC()
 	record.Values["orchestration_type"] = orchestrationEntry.OrchestrationType
 	record.Values["definition_id"] = orchestrationEntry.DefinitionID
 	if orchestrationEntry.Revision > math.MaxInt64 {

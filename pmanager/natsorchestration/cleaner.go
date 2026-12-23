@@ -212,7 +212,7 @@ func (c *orchestrationCleaner) findFinished(ctx context.Context, cutoff time.Tim
 // It returns false if the orchestration is kept.
 //
 // The state decides, not the index entry. The ID may have been used again for an orchestration that is not indexed yet, and
-// the index stores timestamps without their time zone, so they can be off by some hours.
+// entries that an earlier version indexed hold their timestamps in its local time, so they can be off by some hours.
 func (c *orchestrationCleaner) remove(ctx context.Context, key string, cutoff time.Time) (bool, error) {
 	state, err := c.states.get(ctx, key)
 	if err != nil && !errors.Is(err, jetstream.ErrKeyNotFound) {

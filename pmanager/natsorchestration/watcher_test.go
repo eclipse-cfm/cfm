@@ -177,6 +177,48 @@ func TestOnMessage_EntryWithoutRevisionIsUpdated(t *testing.T) {
 	assert.Equal(t, uint64(2), entry.Revision)
 }
 
+// Every activity step writes a new revision of the orchestration. A revision that has the state and state timestamp of the
+// entry is not written to the index, also when the index has rounded the timestamp to microseconds as Postgres does.
+func TestOnMessage_RevisionWithoutStateChangeIsNotWritten(t *testing.T) {
+	stateTimestamp := time.Date(2026, 7, 1, 23, 30, 0, 0, time.FixedZone("", 2*60*60))
+
+	for name, nanoseconds := range map[string]time.Duration{
+		"whole microseconds":       123456000,
+		"nanoseconds rounded down": 123456499,
+		"nanoseconds rounded up":   123456789,
+	} {
+		t.Run(name, func(t *testing.T) {
+			index := &postgresTimeIndex{EntityStore: createTestStore(t)}
+			watcher := createTestWatcher(index, &store.NoOpTransactionContext{}, &mocks.MockProvisionManager{}, &mocks.MockDefinitionManager{})
+
+			running := createWatcherOrchestration("orch-1", "corr-1", api.OrchestrationStateRunning)
+			running.StateTimestamp = stateTimestamp.Add(nanoseconds)
+			for revision := uint64(1); revision <= 4; revision++ {
+				msg := createNatsMsg(t, running)
+				msg.Revision = revision
+				watcher.onMessage(msg.Data, msg)
+				assert.Equal(t, 1, msg.AckCalls)
+			}
+			assert.Equal(t, 1, index.creates)
+			assert.Zero(t, index.updates, "a revision that changes nothing should not be written")
+
+			// the next change of the state is still applied
+			completed := running
+			completed.State = api.OrchestrationStateCompleted
+			completed.StateTimestamp = running.StateTimestamp.Add(time.Second)
+			msg := createNatsMsg(t, completed)
+			msg.Revision = 5
+			watcher.onMessage(msg.Data, msg)
+			assert.Equal(t, 1, index.updates)
+
+			entry, err := index.FindByID(context.Background(), "default.orch-1")
+			require.NoError(t, err)
+			assert.Equal(t, api.OrchestrationStateCompleted, entry.State)
+			assert.Equal(t, uint64(5), entry.Revision)
+		})
+	}
+}
+
 // Handle malformed JSON gracefully
 func TestOnMessage_MalformedJSON(t *testing.T) {
 	index := createTestStore(t)
@@ -745,6 +787,26 @@ func TestOnMessage_EntryPropertiesPreserved(t *testing.T) {
 	assert.Equal(t, model.OrchestrationType("MyWorkflow"), entry.OrchestrationType)
 	assert.Equal(t, createdTime.Unix(), entry.CreatedTimestamp.Unix())
 	assert.Equal(t, api.OrchestrationStateCompleted, entry.State)
+}
+
+// postgresTimeIndex is an index that counts its writes and keeps the state timestamp as Postgres does: in UTC and rounded
+// to microseconds
+type postgresTimeIndex struct {
+	store.EntityStore[*api.OrchestrationEntry]
+	creates int
+	updates int
+}
+
+func (i *postgresTimeIndex) Create(ctx context.Context, entry *api.OrchestrationEntry) (*api.OrchestrationEntry, error) {
+	i.creates++
+	entry.StateTimestamp = entry.StateTimestamp.UTC().Round(time.Microsecond)
+	return i.EntityStore.Create(ctx, entry)
+}
+
+func (i *postgresTimeIndex) Update(ctx context.Context, entry *api.OrchestrationEntry) error {
+	i.updates++
+	entry.StateTimestamp = entry.StateTimestamp.UTC().Round(time.Microsecond)
+	return i.EntityStore.Update(ctx, entry)
 }
 
 func createTestStore(t *testing.T) store.EntityStore[*api.OrchestrationEntry] {
