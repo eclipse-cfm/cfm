@@ -484,6 +484,45 @@ func TestOrchestrationEntryStore_LongestKeyAndCorrelationID(t *testing.T) {
 	}
 }
 
+// The timestamps of an entry are read back as the same instants, whatever their time zone, with the microsecond precision
+// of Postgres. The index watcher relies on it to leave out updates that change nothing.
+func TestOrchestrationEntryStore_KeepsInstantOfTimestamps(t *testing.T) {
+	setupOrchestrationEntryTable(t, testDB)
+	defer cleanupOrchestrationEntryTestData(t, testDB)
+	estore := newOrchestrationEntryStore()
+	ctx := context.Background()
+
+	tx, err := testDB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	txCtx := context.WithValue(ctx, sqlstore.SQLTransactionKey, tx)
+
+	created := time.Date(2026, 7, 1, 23, 30, 0, 123456789, time.FixedZone("", 2*60*60))
+	entry := &api.OrchestrationEntry{
+		ID:               "orch-1",
+		State:            api.OrchestrationStateInitialized,
+		StateTimestamp:   created,
+		CreatedTimestamp: created,
+	}
+	_, err = estore.Create(txCtx, entry)
+	require.NoError(t, err)
+
+	stored, err := estore.FindByID(txCtx, entry.GetID())
+	require.NoError(t, err)
+	assert.WithinDuration(t, created, stored.StateTimestamp, time.Microsecond)
+	assert.WithinDuration(t, created, stored.CreatedTimestamp, time.Microsecond)
+
+	running := time.Date(2026, 7, 1, 23, 30, 5, 987654321, time.FixedZone("", -5*60*60))
+	entry.State = api.OrchestrationStateRunning
+	entry.StateTimestamp = running
+	require.NoError(t, estore.Update(txCtx, entry))
+
+	stored, err = estore.FindByID(txCtx, entry.GetID())
+	require.NoError(t, err)
+	assert.WithinDuration(t, running, stored.StateTimestamp, time.Microsecond)
+	assert.WithinDuration(t, created, stored.CreatedTimestamp, time.Microsecond)
+}
+
 func setupOrchestrationEntryTable(t *testing.T, db *sql.DB) {
 	err := createOrchestrationEntriesTable(db)
 	require.NoError(t, err)

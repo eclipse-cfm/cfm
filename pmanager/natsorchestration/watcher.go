@@ -49,6 +49,10 @@ const watcherMaxRedeliveries = 25
 // times again.
 const watcherMaxDeliver = watcherMaxRedeliveries + 1
 
+// indexTimestampPrecision is the precision of the timestamps in the index. Postgres stores microseconds, while the clock
+// that sets the state timestamp of an orchestration can return nanoseconds.
+const indexTimestampPrecision = time.Microsecond
+
 // MessageAck acknowledges a JetStream message. It is implemented by jetstream.Msg.
 type MessageAck interface {
 	Ack() error
@@ -130,7 +134,9 @@ func (w *OrchestrationIndexWatcher) onMessage(data []byte, msg MessageAck) {
 // same orchestration are handled in the meantime. An update is therefore applied only if its KV revision is higher than
 // the revision of the update that wrote the entry. An update or an entry without a revision, such as an entry that was
 // written before revisions were recorded, is not ordered by revision. Besides that, an update is left out if the entry
-// is in a terminal state, or if it carries the state and state timestamp the entry already has.
+// is in a terminal state, or if it carries the state and state timestamp the entry already has. That is the case for most
+// updates, since every activity step writes a new revision of the orchestration. The entry then keeps the revision of the
+// update that wrote it.
 func skipUpdate(current *api.OrchestrationEntry, orchestration api.Orchestration, revision uint64) bool {
 	if current.State == api.OrchestrationStateCompleted || current.State == api.OrchestrationStateErrored {
 		return true
@@ -138,7 +144,13 @@ func skipUpdate(current *api.OrchestrationEntry, orchestration api.Orchestration
 	if revision != 0 && current.Revision != 0 && revision <= current.Revision {
 		return true
 	}
-	return current.State == orchestration.State && current.StateTimestamp.Equal(orchestration.StateTimestamp)
+	return current.State == orchestration.State && sameIndexTimestamp(current.StateTimestamp, orchestration.StateTimestamp)
+}
+
+// sameIndexTimestamp returns whether a timestamp that was read from the index is the given timestamp of an orchestration.
+// The two may differ by less than indexTimestampPrecision, whether the index rounds or truncates.
+func sameIndexTimestamp(indexed time.Time, timestamp time.Time) bool {
+	return indexed.Sub(timestamp).Abs() < indexTimestampPrecision
 }
 
 // messageRevision returns the KV revision of the orchestration update, which is the sequence of the message in the stream
