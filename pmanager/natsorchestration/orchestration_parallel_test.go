@@ -15,7 +15,6 @@ package natsorchestration
 import (
 	"context"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -61,27 +60,32 @@ func TestExecuteOrchestration_ParallelActivitiesOneFailsFirst(t *testing.T) {
 
 	adapter := natsclient.NewMsgClient(nt.Client)
 
-	// WaitGroup to coordinate activity execution order
-	var activityWg sync.WaitGroup
-	activityWg.Add(1) // Only the failing activity signals completion
-
-	// WaitGroup to wait for both activities to complete
-	var verificationWg sync.WaitGroup
-	verificationWg.Add(2) // Both activities
+	// Both activities have to run, and the failing one has to finish first. The failing activity waits until the other one
+	// has started, because an activity is skipped if its orchestration is already errored when its message arrives.
+	succeedStarted := make(chan struct{})
+	failFinished := make(chan struct{})
+	succeedFinished := make(chan struct{})
+	waitFor := func(signal <-chan struct{}) {
+		select {
+		case <-signal:
+		case <-ctx.Done():
+		}
+	}
 
 	// Failing activity processor
 	failProcessor := TestActivityProcessor{
 		onProcess: func(id string) {
-			activityWg.Done() // Signal that failing activity completed
-			verificationWg.Done()
+			waitFor(succeedStarted)
+			close(failFinished)
 		},
 	}
 
 	// Succeeding activity processor
 	succeedProcessor := TestActivityProcessor{
 		onProcess: func(id string) {
-			activityWg.Wait() // Wait for the failing activity to complete first
-			verificationWg.Done()
+			close(succeedStarted)
+			waitFor(failFinished)
+			close(succeedFinished)
 		},
 	}
 
@@ -119,8 +123,12 @@ func TestExecuteOrchestration_ParallelActivitiesOneFailsFirst(t *testing.T) {
 	err = orchestrator.Execute(ctx, &orchestration)
 	require.NoError(t, err)
 
-	// Wait for both activities to complete
-	verificationWg.Wait()
+	// Wait for both activities to complete. The succeeding activity finishes last.
+	select {
+	case <-succeedFinished:
+	case <-ctx.Done():
+		t.Fatal("Timeout waiting for both activities to run")
+	}
 
 	// Verify orchestration is in an error state
 	var finalOrchestration api.Orchestration

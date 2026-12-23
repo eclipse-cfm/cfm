@@ -497,8 +497,7 @@ func (e *NatsActivityExecutor) retryResponse(orchestration api.Orchestration, me
 
 // publishResponse reports the outcome of an orchestration to its initiator, on the subject selected by the manifest's
 // reply-to token in the namespace of the orchestration. A non-empty errorDetail reports a failure:
-// errorDetail describes it for the caller and errorCause is the underlying error, for operators. Both are passed in
-// rather than read from the orchestration, because the orchestration may not carry the error if recording it failed.
+// errorDetail describes it for the caller and errorCause is the underlying error, for operators.
 //
 // The response is published with the message ID of ResponseMessageID, so that publishing it again does not deliver it
 // twice within the stream's duplicate window.
@@ -576,11 +575,13 @@ func (e *NatsActivityExecutor) handleRetryError(
 }
 
 // handleFatalError handles unrecoverable errors by updating the orchestration state to "Errored", publishing the failure
-// response and acknowledging the message. The message is acknowledged even if the state update fails, to avoid message
-// re-delivery. If the response cannot be published, the message is delivered again. When the errored state was stored,
-// the redelivery publishes the response from it without running the activity again, see finishedBy. When storing the
-// errored state failed as well, the orchestration is still running in the store, so the redelivery runs the activity
-// again.
+// response and acknowledging the message.
+//
+// The failure is only reported once the errored state is stored, because the compensation starts from the stored state.
+// If the state cannot be stored, the message is delivered again, see retryErroredState. If the response cannot be
+// published, the message is delivered again as well, and the redelivery publishes the response from the stored state
+// without running the activity again, see finishedBy.
+//
 // Returns an error with specific details about the fatal failure.
 func (e *NatsActivityExecutor) handleFatalError(
 	activityContext api.ActivityContext,
@@ -589,7 +590,6 @@ func (e *NatsActivityExecutor) handleFatalError(
 	revision uint64,
 	resultErr error,
 	message jetstream.Msg) error {
-	// Update the orchestration before acking back. If the update fails, just log it to ensure the ack is sent to avoid message re-delivery
 	engineState := orchestration.EngineState
 	errorCause := truncateError(resultErr.Error())
 	if _, _, err := UpdateOrchestration(activityContext.Context(), orchestration, revision, e.Client, func(o *api.Orchestration) {
@@ -600,7 +600,7 @@ func (e *NatsActivityExecutor) handleFatalError(
 		o.EngineState.FinishedBy = activityContext.ID()
 		orchestration = *o
 	}); err != nil {
-		e.Monitor.Warnf("Failed to mark orchestration %s as fatal: %v", orchestration.ID, err)
+		return e.retryErroredState(orchestration.ID, message, resultErr, err)
 	}
 
 	initOrchMetrics()
@@ -619,6 +619,23 @@ func (e *NatsActivityExecutor) handleFatalError(
 			orchestration.ID, resultErr, err)
 	}
 	return fmt.Errorf("fatal failure while executing activity %s: %w", orchestration.ID, resultErr)
+}
+
+// retryErroredState asks for the message of a fatally failed activity to be delivered again, because the errored state
+// could not be stored. The orchestration is still running in the store, so the redelivery runs the activity again. On the
+// final delivery the message is dropped loudly instead: the orchestration stays in its last stored state, and its
+// initiator is not told.
+func (e *NatsActivityExecutor) retryErroredState(orchestrationID string, message jetstream.Msg, resultErr error, updateErr error) error {
+	err := fmt.Errorf("failed to mark orchestration %s as errored: %w (activity failure: %w)", orchestrationID, updateErr, resultErr)
+	if natsclient.IsFinalDelivery(message, natsclient.ActivityMaxDeliver) {
+		e.Monitor.Severef("Giving up on storing the failure of orchestration %s after %d deliveries: %v",
+			orchestrationID, natsclient.ActivityMaxDeliver, err)
+		if termErr := message.Term(); termErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to TERM message: %w", termErr))
+		}
+		return err
+	}
+	return natsclient.NakError(message, err)
 }
 
 // maxPersistedErrorBytes bounds the error stored in an orchestration's engine state and sent in its response. The error
